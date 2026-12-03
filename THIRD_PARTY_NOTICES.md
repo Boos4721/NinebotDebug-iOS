@@ -1,0 +1,49 @@
+# Third-Party Notices
+
+## AndroidX and Material Components
+
+This project uses AndroidX and Material Components for Android under the
+Apache License 2.0.
+
+## Ninebot names and firmware
+
+Ninebot, Segway-Ninebot, Mz MIX and related product names are trademarks of
+their respective owners. This repository is not an official Ninebot project.
+
+The repository includes only the firmware packages referenced by the built-in
+recommended-firmware buttons. Experimental boot-animation packages, extracted
+commercial assets and unrelated firmware are not included. Users remain
+responsible for obtaining and using any additional firmware only where they
+have the necessary rights and authorization.
+
+## Protocol implementation
+
+The Bluetooth and firmware container implementations are provided for
+interoperability research and maintenance of the user's own equipment. Review
+the source before redistributing it or using it with a different vehicle model.
+
+## iOS firmware cipher
+
+`Sources/NinebotCore.swift` includes a Swift implementation of Ninebot TEA/XTEA firmware container processing based on the MIT-licensed `scooterhacking/NinebotTEA` project. The upstream project is available at https://github.com/scooterhacking/NinebotTEA.
+
+MIT License
+
+Copyright (c) 2024 ScooterHacking
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
