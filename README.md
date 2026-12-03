@@ -22,4 +22,6 @@ The bundled TFT package is the exact `TFT_Z019CYX25E8C8297_v341_blueEncrypt.bin`
 
 ## Build in GitHub Actions
 
-`.github/workflows/ios-build.yml` builds the simulator target, runs its unit tests on `macos-latest`, and uploads the simulator `.app` as an Actions artifact. Local Xcode is not required to run CI. A successful simulator build does not replace BLE testing on the target five-inch TFT.
+`.github/workflows/ios-build.yml` builds the simulator target, runs its unit tests on `macos-15-intel`, and uploads the simulator `.app` as an Actions artifact. Local Xcode is not required to run CI. A successful simulator build does not replace BLE testing on the target five-inch TFT.
+
+To create an installable development-signed IPA, configure these repository Actions secrets and run the **Signed iOS IPA** workflow manually: `IOS_CERTIFICATE_P12_BASE64`, `IOS_CERTIFICATE_PASSWORD`, `IOS_PROVISIONING_PROFILE_BASE64`, `IOS_TEAM_ID`, and `IOS_KEYCHAIN_PASSWORD`. The provisioning profile must match this app's bundle identifier and include the iPhone UDID where it will be installed. Export the Apple Development certificate as a password-protected `.p12`, then base64-encode the `.p12` and `.mobileprovision` files before adding their contents as secrets. The resulting IPA is uploaded as the `NinebotDebug-iOS-IPA` Actions artifact.
