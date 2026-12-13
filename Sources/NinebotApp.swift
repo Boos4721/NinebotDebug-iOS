@@ -90,6 +90,7 @@ struct FirmwareDocumentPicker: UIViewControllerRepresentable {
 struct DashboardView: View {
     @StateObject private var ble = NinebotBLEController()
     @StateObject private var remote = RemoteConfigurationService()
+    @StateObject private var firmwareCatalog = FirmwareCatalogService()
     @State private var selectedProfile: NinebotModelProfile?
     @AppStorage("ninebot.theme.preference") private var themePreference = "system"
     @AppStorage("ninebot.firmware.download-route") private var firmwareDownloadRoute = FirmwareDownloadRoute.default.rawValue
@@ -228,6 +229,7 @@ struct DashboardView: View {
             }
             .task {
                 await remote.refresh()
+                await firmwareCatalog.refresh(preferredRoute: FirmwareDownloadRoute(rawValue: firmwareDownloadRoute) ?? .default)
             }
         }
         .preferredColorScheme(preferredColorScheme)
@@ -316,14 +318,20 @@ struct DashboardView: View {
 
     private var firmwareDownloadCard: some View {
         Panel {
-            cardTitle("固件下载", subtitle: "按需从 GitHub Release 下载，校验后本机缓存", icon: "arrow.down.circle")
+            cardTitle("固件下载", subtitle: "自动读取 GitHub 固件清单，校验后本机缓存", icon: "arrow.down.circle")
             Picker("下载源", selection: $firmwareDownloadRoute) {
                 ForEach(FirmwareDownloadRoute.allCases) { route in
                     Text(route.title).tag(route.rawValue)
                 }
             }.pickerStyle(.menu).tint(Color.ninebotAccent)
-            Text("默认使用 gh-proxy.com；线路失败或校验不通过时，会自动尝试 GitHub 或默认代理。")
+            Text("默认使用 gh-proxy.com；清单和固件都支持 GitHub 或代理线路，失败时自动切换。")
                 .font(.caption2).foregroundStyle(.primary.opacity(0.5))
+            HStack {
+                Button { Task { await firmwareCatalog.refresh(preferredRoute: FirmwareDownloadRoute(rawValue: firmwareDownloadRoute) ?? .default) } } label: {
+                    Label("刷新固件列表", systemImage: "arrow.clockwise")
+                }.buttonStyle(SecondaryButton()).disabled(firmwareCatalog.isRefreshing || firmwareDownloadTask != nil)
+                Text(firmwareCatalog.status).font(.caption2).foregroundStyle(.primary.opacity(0.55)).lineLimit(2)
+            }
             if let firmwareDownloadStatus {
                 HStack(alignment: .center, spacing: 8) {
                     if firmwareDownloadTask != nil { ProgressView().controlSize(.small) }
@@ -334,7 +342,7 @@ struct DashboardView: View {
                     }
                 }
             }
-            Link("查看固件 Release", destination: FirmwareAssetCatalog.releasePageURL)
+            Link("查看仓库固件目录", destination: FirmwareAssetCatalog.repositoryPageURL)
                 .font(.caption.weight(.semibold))
         }
     }
@@ -382,15 +390,15 @@ struct DashboardView: View {
 
     private var tftCard: some View {
         Panel {
-            cardTitle("TFT 仪表", subtitle: selectedProfile == .genericTFT ? "通用刷入 · 下载主题或导入 BIN" : (selectedProfile.map { "\($0.rawValue) · \($0.tftFirmware.count) 个 TFT 固件" } ?? "先选车型，再加载匹配固件"), icon: "display")
+            cardTitle("TFT 仪表", subtitle: selectedProfile == .genericTFT ? "通用刷入 · 下载主题或导入 BIN" : (selectedProfile.map { "\($0.rawValue) · \(firmwareCatalog.manifest.items(for: $0, kind: .tft).count) 个 TFT 固件" } ?? "先选车型，再加载匹配固件"), icon: "display")
             if selectedProfile == .genericTFT {
-                Text("通用资源包含 TFT 2.5.15 小米主题。通用模式不会自动验证板卡兼容性，使用前请核实仪表硬件和固件版本。")
+                Text("通用资源包含 TFT 2.5.15 小米主题、原厂原版和原厂优化包。通用模式不会自动验证板卡兼容性，使用前请核实仪表硬件和固件版本。")
                     .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
             }
-            if let selectedProfile, !selectedProfile.tftFirmware.isEmpty {
+            if let selectedProfile, !firmwareCatalog.manifest.items(for: selectedProfile, kind: .tft).isEmpty {
                 Menu {
-                    ForEach(selectedProfile.tftFirmware, id: \.self) { name in
-                        Button(FirmwareAssetCatalog.item(named: name)?.displayName ?? name) { loadReleaseFirmware(name, asTFT: true) }
+                    ForEach(firmwareCatalog.manifest.items(for: selectedProfile, kind: .tft)) { asset in
+                        Button(asset.displayName) { loadReleaseFirmware(asset.fileName, asTFT: true) }
                     }
                 } label: { Label("下载 / 加载 TFT 固件", systemImage: "arrow.down.circle") }.tint(Color.ninebotAccent).disabled(firmwareDownloadTask != nil || ble.isBusy)
             }
@@ -461,10 +469,10 @@ struct DashboardView: View {
             cardTitle("DIS 仪表", subtitle: "固件写入、推荐固件与回滚", icon: "gauge.with.dots.needle.67percent")
             Text("固件型号：\(selectedProfile?.rawValue ?? "未选择车型")")
                 .font(.caption).foregroundStyle(.primary.opacity(0.62))
-            if let selectedProfile, !selectedProfile.disFirmware.isEmpty {
+            if let selectedProfile, !firmwareCatalog.manifest.items(for: selectedProfile, kind: .dis).isEmpty {
                 Menu {
-                    ForEach(selectedProfile.disFirmware, id: \.self) { name in
-                        Button(FirmwareAssetCatalog.item(named: name)?.displayName ?? name) { loadReleaseFirmware(name, asTFT: false) }
+                    ForEach(firmwareCatalog.manifest.items(for: selectedProfile, kind: .dis)) { asset in
+                        Button(asset.displayName) { loadReleaseFirmware(asset.fileName, asTFT: false) }
                     }
                 } label: { Label("下载 / 加载 DIS 固件", systemImage: "arrow.down.circle").font(.caption.weight(.semibold)).foregroundStyle(Color.ninebotAccent) }.disabled(firmwareDownloadTask != nil || ble.isBusy)
             } else { Text("先选择并核实车型配置，再加载推荐固件。").font(.caption).foregroundStyle(.orange) }
@@ -654,7 +662,7 @@ struct DashboardView: View {
 
     private func loadReleaseFirmware(_ filename: String, asTFT: Bool) {
         guard firmwareDownloadTask == nil, !ble.isBusy else { return }
-        guard let asset = FirmwareAssetCatalog.item(named: filename) else {
+        guard let asset = firmwareCatalog.manifest.item(named: filename) else {
             ble.status = "固件未登记于带校验值的清单：\(filename)"; return
         }
         let route = FirmwareDownloadRoute(rawValue: firmwareDownloadRoute) ?? .default
@@ -669,7 +677,7 @@ struct DashboardView: View {
                 try Task.checkCancellation()
                 guard selectedProfile == profile else { return }
                 if asTFT {
-                    firmwareData = result.data; firmwareName = filename; rawBackupData = result.data; rawBackupName = filename + ".original"; importedFirmwareIsEncrypted = filename.contains("blueEncrypt"); firmwareNote = asset.note
+                    firmwareData = result.data; firmwareName = filename; rawBackupData = result.data; rawBackupName = filename + ".original"; importedFirmwareIsEncrypted = asset.isEncrypted; firmwareNote = asset.note
                 } else {
                     disFirmwareData = result.data; disFirmwareName = asset.displayName + " · " + filename; disFirmwareNote = asset.note
                 }

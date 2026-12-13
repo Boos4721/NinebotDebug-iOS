@@ -1,6 +1,7 @@
 import hashlib
+import json
 from pathlib import Path
-import re
+from pathlib import PurePosixPath
 import unittest
 
 
@@ -8,18 +9,24 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class FirmwareAssetsTests(unittest.TestCase):
-    def test_release_binaries_match_the_app_catalog(self):
-        source = (ROOT / 'Sources/NinebotPortCore.swift').read_text()
-        entries = re.findall(r'item\("([^"]+\.bin)", "([0-9a-f]{64})", (\d+),', source)
-        names = [name for name, _, _ in entries]
-        self.assertEqual(len(names), 39)
+    def test_manifest_entries_match_firmware_assets(self):
+        manifest = json.loads((ROOT / 'package_firmware.json').read_text())
+        entries = manifest['firmware']
+        names = [entry['fileName'] for entry in entries]
+        self.assertEqual(manifest['schemaVersion'], 1)
+        self.assertEqual(len(entries), 41)
         self.assertEqual(len(set(names)), len(names))
         self.assertEqual(set(names), {path.name for path in (ROOT / 'FirmwareAssets').glob('*.bin')})
-        for name, expected_hash, expected_size in entries:
-            with self.subTest(name=name):
-                data = (ROOT / 'FirmwareAssets' / name).read_bytes()
-                self.assertEqual(len(data), int(expected_size))
-                self.assertEqual(hashlib.sha256(data).hexdigest(), expected_hash)
+        for entry in entries:
+            with self.subTest(name=entry['fileName']):
+                path = PurePosixPath(entry['path'])
+                self.assertEqual(path.parts[0], 'FirmwareAssets')
+                self.assertEqual(path.name, entry['fileName'])
+                self.assertNotIn('..', path.parts)
+                self.assertRegex(entry['sha256'], r'^[0-9a-f]{64}$')
+                data = (ROOT / path.as_posix()).read_bytes()
+                self.assertEqual(len(data), entry['size'])
+                self.assertEqual(hashlib.sha256(data).hexdigest(), entry['sha256'])
 
 
 if __name__ == '__main__':

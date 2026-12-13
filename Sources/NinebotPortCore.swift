@@ -34,46 +34,8 @@ enum NinebotModelProfile: String, CaseIterable, Identifiable {
         }
     }
 
-    var disFirmware: [String] {
-        switch self {
-        case .mzmix2024: return [
-            "DIS_WMDLB25FKA0960_v601_blueEncrypt.bin",
-            "DIS_WMDLB25FKA0960_v601_speed.bin",
-            "DIS_WMDLB25FKA0960_v601_time_voltage_v1_blueEncrypt.bin",
-            "DIS_WMDLB25FKA0960_v601_time_voltage_v2_index33_blueEncrypt.bin",
-            "DIS_WMDLB25FKA0960_v601_display_full_v4_time_voltage_v1_blueEncrypt.bin",
-            "DIS_WMDLB25FKA0960_v601_display_full_v4_time_voltage_v2_index33_blueEncrypt.bin",
-            "DIS_v601_v4_Lighting_BLE_v7_blueEncrypt.bin",
-            "DIS_v601_v4_Lighting_BLE_v8_Alternating_blueEncrypt.bin",
-            "DIS_v601_v4_Lighting_BLE_v9_Rainbow_blueEncrypt.bin",
-            "DIS_v601_v4_Lighting_BLE_v10_Rainbow_Strobe_blueEncrypt.bin",
-            "DIS_v601_v4_Lighting_BLE_v12_DisplayFix_blueEncrypt.bin"
-        ]
-        case .mz3: return ["MZ3_30_original.bin", "MZ3_30_speed.bin", "MZ3_30_speed_toggle.bin"]
-        case .fz330: return ["FZ330_DIS_61358_stock.bin", "FZ330_DIS_61358_speed_v4.bin"]
-        case .fz3110: return ["FZ3_110_DIS_v14_1_11_stock.bin", "FZ3_110_DIS_v14_1_11_speed.bin"]
-        case .mmax2: return ["MMAX2_110P_stock.bin", "MMAX2_110P_speed.bin"]
-        case .mzmix25: return ["MZMIX25_stock.bin", "MZMIX25_speed.bin"]
-        case .mzmax2025: return ["MZMIX25_stock.bin", "MZMAX2025_DIS_candidate.bin"]
-        case .f2z: return ["F2Z_DIS_v865_stock.bin", "F2Z_DIS_v865_25.bin", "F2Z_DIS_v865_rescue.bin"]
-        case .f2zMax: return ["F2Z_110MAX_DIS_2401_stock.bin", "F2Z_110MAX_DIS_2401_speed.bin"]
-        case .cz90: return ["CZ90_DIS_v1323_stock.bin", "CZ90_DIS_v1323_speed.bin"]
-        case .nzmix: return ["NZMIX_DIS_v318_stock.bin", "NZMIX_DIS_v314_displayv4.bin"]
-        case .f90m: return ["F90M_DIS_v2_5_11_speed.bin"]
-        case .genericTFT: return []
-        }
-    }
-
-    var tftFirmware: [String] {
-        switch self {
-        case .mzmix2024: return ["TFT_Z019CYX25E8C8297_v341_blueEncrypt.bin", "TFT_Z019CYX25E8C8297_v341_power_panel_v17_blueEncrypt.bin"]
-        case .mz3, .fz330, .fz3110, .mzmax2025: return ["MZ3_30_TFT_v607_stock.bin", "MZ3_30_TFT_v607_egg.bin"]
-        case .f2z: return []
-        case .f2zMax: return ["F2Z_110MAX_TFT_v342.bin"]
-        case .mmax2, .mzmix25, .cz90, .nzmix, .f90m: return []
-        case .genericTFT: return ["tft_2.5.15_firmware.bin"]
-        }
-    }
+    var disFirmware: [String] { FirmwareAssetCatalog.bundled.items(for: self, kind: .dis).map(\.fileName) }
+    var tftFirmware: [String] { FirmwareAssetCatalog.bundled.items(for: self, kind: .tft).map(\.fileName) }
 
     var usesMZ3TFTPayload: Bool { self == .fz330 || self == .fz3110 }
     var hasThrottleDiagnostics: Bool { self == .mzmix2024 }
@@ -117,15 +79,27 @@ enum PBreathProtocol {
     private static func frame(_ payload: [UInt8]) -> Data { Data([0x5A, 0xA5, UInt8(payload.count), 0x3E, 1, 0x70, index] + payload) }
 }
 
+enum FirmwareKind: String, Codable, Hashable { case tft, dis }
+
 struct ReleaseFirmware: Identifiable, Hashable {
     let fileName: String
     let sha256: String
     let size: Int
     let displayName: String
     let note: String?
+    let downloadURL: URL
+    let kind: FirmwareKind
+    let profiles: [String]
+    let isEncrypted: Bool
 
     var id: String { fileName }
-    var downloadURL: URL { FirmwareAssetCatalog.releaseBaseURL.appendingPathComponent(fileName) }
+
+    init(fileName: String, sha256: String, size: Int, displayName: String, note: String?,
+         downloadURL: URL? = nil, kind: FirmwareKind = .tft, profiles: [String] = [], isEncrypted: Bool = false) {
+        self.fileName = fileName; self.sha256 = sha256; self.size = size; self.displayName = displayName; self.note = note
+        self.downloadURL = downloadURL ?? FirmwareAssetCatalog.releaseBaseURL.appendingPathComponent(fileName)
+        self.kind = kind; self.profiles = profiles; self.isEncrypted = isEncrypted
+    }
 
     func validate(_ data: Data) throws {
         guard data.count == size, SHA256.hash(data: data).hexString == sha256 else {
@@ -135,56 +109,25 @@ struct ReleaseFirmware: Identifiable, Hashable {
 }
 
 enum FirmwareAssetCatalog {
-    static let releaseTag = "ios-v2.8.7"
+    static let repositoryRawURL = URL(string: "https://raw.githubusercontent.com/Boos4721/NinebotDebug-iOS/main/")!
+    static let manifestURL = repositoryRawURL.appendingPathComponent("package_firmware.json")
+    static let repositoryPageURL = URL(string: "https://github.com/Boos4721/NinebotDebug-iOS/tree/main/FirmwareAssets")!
+    static let releaseTag = "ios-v2.8.8"
     static let releasePageURL = URL(string: "https://github.com/Boos4721/NinebotDebug-iOS/releases/tag/\(releaseTag)")!
     static let releaseBaseURL = URL(string: "https://github.com/Boos4721/NinebotDebug-iOS/releases/download/\(releaseTag)")!
-    static let all: [ReleaseFirmware] = [
-        item("CZ90_DIS_v1323_speed.bin", "657e0498c52c3b9372eb41b84afc8543b04ec82545c63aaaa23d6df0c9bae927", 438024, "Cz90 显示解锁", "第三方上传固件"),
-        item("CZ90_DIS_v1323_stock.bin", "9d214c1871fc2f4217e8e72eb7333d0ec6d1dfb6f70e89661e22c0fe2106c88d", 438024, "Cz90 原厂恢复"),
-        item("DIS_WMDLB25FKA0960_v601_blueEncrypt.bin", "7b1fe3e991e46bd17ae0f5bfd817efcaa00b94a4c895b58752c1e3742321e6f5", 385024, "MZMIX2024 原厂"),
-        item("DIS_WMDLB25FKA0960_v601_speed.bin", "896707acff852ba2c8902ad6c9b424690130e72b3b2f5094ea0f0b3939b99973", 385024, "MZMIX2024 速度显示"),
-        item("DIS_WMDLB25FKA0960_v601_time_voltage_v1_blueEncrypt.bin", "406b2d3bc67ca73159d2308975d3db827d80671427859fbf133c3147034d803a", 385024, "MZMIX2024 时间与电压 v1"),
-        item("DIS_WMDLB25FKA0960_v601_time_voltage_v2_index33_blueEncrypt.bin", "9374be930b5c176270a3c2e0001a9fbfe8b1ac5095c890a1db170822beaf23e5", 385024, "MZMIX2024 时间与电压 v2"),
-        item("DIS_WMDLB25FKA0960_v601_display_full_v4_time_voltage_v1_blueEncrypt.bin", "aa3f4c55aab061a9b5f76fc685369572c4e5a19d352325501c93997c66763260", 385024, "MZMIX2024 全屏显示与电压 v1"),
-        item("DIS_WMDLB25FKA0960_v601_display_full_v4_time_voltage_v2_index33_blueEncrypt.bin", "eefcb3c7a4a13f295e041a79b0ff09ac0cc434e37a0f8db7102446c5ae1c74dc", 385024, "MZMIX2024 全屏显示与电压 v2"),
-        item("DIS_v601_v4_Lighting_BLE_v10_Rainbow_Strobe_blueEncrypt.bin", "8518e04999eacaa852b7494fbae94b948fd790732d08d906cc55e93daf0dbeca", 392968, "灯效固件 v10"),
-        item("DIS_v601_v4_Lighting_BLE_v12_DisplayFix_blueEncrypt.bin", "7478532c51c43a8bd57964f1f51de03bf58fbbbdc72ef06936a63b15ad061f46", 392968, "灯效 v12 与显示修复"),
-        item("DIS_v601_v4_Lighting_BLE_v7_blueEncrypt.bin", "86c6906a5bc358d158902eb5a68ec6f907bdede15a8ec4c1679dd892b9a1691f", 392968, "灯效固件 v7"),
-        item("DIS_v601_v4_Lighting_BLE_v8_Alternating_blueEncrypt.bin", "ccf928b2641a2a0330bafdad909f0f5f8396ee6350fe00b8e1d8574ecbc5c5d7", 392968, "灯效固件 v8"),
-        item("DIS_v601_v4_Lighting_BLE_v9_Rainbow_blueEncrypt.bin", "d568492960b319e03029b80f1828e8133211421801ec52fa6665608f190d8796", 392968, "灯效固件 v9"),
-        item("F2Z_110MAX_DIS_2401_speed.bin", "30f8b20f906e0fbe3b8988970099cb7aa4873ebe4c53358f57671ee8e0fb37e0", 423320, "F2z 110 Max 速度显示"),
-        item("F2Z_110MAX_DIS_2401_stock.bin", "d75f06bab03a5d5c774066b00f5dfb3878c66dee5dfe8e1d795459dbad4740f2", 423320, "F2z 110 Max 原厂恢复"),
-        item("F2Z_110MAX_TFT_v342.bin", "65973f1858607d63f0a0f2e98580fcb1f835e1afc5280c5bcfcae788775acfc1", 1791552, "F2z TFT v342"),
-        item("F2Z_DIS_v865_25.bin", "8ada27246f41818f41cc9333c0eff4798119b578fa7abb0e6c61165f21861672", 412840, "F2z 110 25 显示修复"),
-        item("F2Z_DIS_v865_rescue.bin", "3737f0a709b95820035c4f44ec458784eaab8545e5068dded0aa653a5baf72c9", 412840, "F2z 110 兼容恢复"),
-        item("F2Z_DIS_v865_stock.bin", "67550fb0783ce6d202b0437d656d4a0c5049b34d567785166303061c66bea9d4", 412840, "F2z 110 原厂恢复"),
-        item("F90M_DIS_v2_5_11_speed.bin", "a55c25797249abb41282b1095c1d096d46562d8d8e8e663c3e4d99c56ea9a12c", 103688, "F90M 速度显示", "第三方上传；无原厂包，尚未实车验证"),
-        item("FZ330_DIS_61358_speed_v4.bin", "911364703f9833233b3b25f21ce02428cae53942d85f029fe1f1bcb85bf0f7f0", 404728, "FZ330 速度显示"),
-        item("FZ330_DIS_61358_stock.bin", "87b9c481a582a1d8f7ee98728470778fda569b98ef75d44415e075ffdbc2d86d", 404728, "FZ330 原厂恢复"),
-        item("FZ3_110_DIS_v14_1_11_speed.bin", "50e9ca9994b63bfc79838fe1b64b61970be5cf5f5dddf9264849f0616ccc720e", 412776, "Fz3 110 速度显示"),
-        item("FZ3_110_DIS_v14_1_11_stock.bin", "6517df9504977b51fd071415f57978ce337fef766abdae7f0cdf4d25277c25d4", 412776, "Fz3 110 原厂恢复"),
-        item("MMAX2_110P_speed.bin", "0e463517e5e06d547525681e459807b21bc81496dd5c38d7d322e5e330a82641", 431312, "Mmax2 110P 速度显示"),
-        item("MMAX2_110P_stock.bin", "412b037f2ddc043316cfb90625535be7cca685c630ff4b65d0d29f38c536d28c", 431312, "Mmax2 110P 原厂恢复"),
-        item("MZ3_30_TFT_v607_egg.bin", "7f2810f16761186f21523a213d3c5a3bdf3430c1408f0dd57ff5a4ada0223d93", 3891272, "MZ3 TFT v607 彩蛋功能"),
-        item("MZ3_30_TFT_v607_stock.bin", "3b5a729d2f7977b278bd0588fa9f93934cd593255ccc00df68ff369f127c4034", 4019008, "MZ3 TFT v607 原厂恢复"),
-        item("MZ3_30_original.bin", "05ce8df3d7e987291254e627da1e5dcac31f27fdbb03bb125ce5d23c099cd1ac", 418104, "MZ3 30 原厂恢复"),
-        item("MZ3_30_speed.bin", "120cae28f60ea52fcf0f595800867916f84127822aebfc741eb09438649a6d24", 418104, "MZ3 30 速度显示"),
-        item("MZ3_30_speed_toggle.bin", "2525ee29e400560ed312f5c793b0e392b3385cfd13959441069f72be44a22919", 418160, "MZ3 30 可控速度显示"),
-        item("MZMIX25_speed.bin", "c0023c8fbddc0ad9cc258203511becc8228633adf437f8a322c0b1369bc519bc", 412736, "MZ MIX 25 速度显示"),
-        item("MZMIX25_stock.bin", "10c06f9fb2fafeeefa9d6b5b5f2a23a571afa5b0392d961de9343c7299b835fe", 412736, "MZ MIX 25 原厂恢复"),
-        item("MZMAX2025_DIS_candidate.bin", "1193810dc6e84fab9ebcdbff7bb91c771389c7f80ccad8a0d03e89953274480b", 412736, "MZMAX2025 候选固件", "第三方候选；非完整解锁固件"),
-        item("NZMIX_DIS_v314_displayv4.bin", "d074a84e0ce663bb2f620964222ac7c4d69b177df6d53a136374b70f42503d67", 102408, "NZMIX displayv4", "第三方上传；格式及板卡兼容性未验证"),
-        item("NZMIX_DIS_v318_stock.bin", "1e38af0528ecd3727ba160701afa93f089bee0ffbb3f7b97a86c382d15760cd5", 102408, "NZMIX 原厂包", "第三方上传；格式及板卡兼容性未验证"),
-        item("TFT_Z019CYX25E8C8297_v341_blueEncrypt.bin", "6610f143cc2c11b0ede7815db923e775f0751aea42653995b7eb063c02583bfa", 1791280, "TFT Z019CYX25E8C8297 v341 原厂"),
-        item("TFT_Z019CYX25E8C8297_v341_power_panel_v17_blueEncrypt.bin", "5d0d1864988425474c3e712601915f7e7b07e0c43cdfce8267c58a31862a8310", 1796400, "MZMIX2024 TFT 电压·电流·功率 v17", "模拟测试通过；实车通信与电流精度未验证"),
-        item("tft_2.5.15_firmware.bin", "e4fe099ca788b1b90da9910602695ac3bbfdcb0723e3e00ea5c1bb0b50cc4be2", 4116326, "通用 TFT v2.5.15 · 小米主题", "来源于用户提供的 OTA 包；属于通用 TFT 资源，实际板卡兼容性仍需验证")
-    ]
-
+    static let appBundle = Bundle(for: FirmwareBundleMarker.self)
+    static let bundled: FirmwareManifest = {
+        guard let url = appBundle.url(forResource: "package_firmware", withExtension: "json"),
+              let data = try? Data(contentsOf: url), let manifest = try? FirmwareManifest.parse(data) else {
+            return FirmwareManifest(revision: "本地清单不可用", firmware: [], configuration: RemoteConfiguration(iosUpdate: nil))
+        }
+        return manifest
+    }()
+    static var all: [ReleaseFirmware] { bundled.firmware }
     static func item(named name: String) -> ReleaseFirmware? { all.first { $0.fileName == name } }
-    private static func item(_ name: String, _ hash: String, _ size: Int, _ label: String, _ note: String? = nil) -> ReleaseFirmware {
-        ReleaseFirmware(fileName: name, sha256: hash, size: size, displayName: label, note: note)
-    }
 }
+
+private final class FirmwareBundleMarker: NSObject {}
 
 enum LightingProtocol {
     static let parking = 0, running = 1

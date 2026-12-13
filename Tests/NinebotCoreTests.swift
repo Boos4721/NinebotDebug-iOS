@@ -64,8 +64,9 @@ final class NinebotCoreTests: XCTestCase {
     }
 
     func testAppRegistersBINExtensionAsImportedData() throws {
-        let importedTypes = try XCTUnwrap(Bundle.main.infoDictionary?["UTImportedTypeDeclarations"] as? [[String: Any]])
-        let firmwareType = try XCTUnwrap(importedTypes.first { $0["UTTypeIdentifier"] as? String == FirmwareFileTypes.binary.identifier })
+        let importedTypes = try XCTUnwrap(FirmwareAssetCatalog.appBundle.infoDictionary?["UTImportedTypeDeclarations"] as? [[String: Any]])
+        let identifier = "com.reawork.ninebot-firmware-binary"
+        let firmwareType = try XCTUnwrap(importedTypes.first { $0["UTTypeIdentifier"] as? String == identifier })
         let conformsTo = try XCTUnwrap(firmwareType["UTTypeConformsTo"] as? [String])
         let tagSpecification = try XCTUnwrap(firmwareType["UTTypeTagSpecification"] as? [String: Any])
         XCTAssertTrue(conformsTo.contains(UTType.data.identifier))
@@ -125,7 +126,11 @@ final class NinebotCoreTests: XCTestCase {
 
     func testGenericTFTProfileIncludesXiaomiTheme() {
         XCTAssertTrue(NinebotModelProfile.genericTFT.disFirmware.isEmpty)
-        XCTAssertEqual(NinebotModelProfile.genericTFT.tftFirmware, ["tft_2.5.15_firmware.bin"])
+        XCTAssertEqual(Set(NinebotModelProfile.genericTFT.tftFirmware), [
+            "tft_2.5.15_firmware.bin",
+            "tft_2.5.15_firmware_stock.bin",
+            "tft_2.5.15_firmware_optimize.bin"
+        ])
         XCTAssertFalse(NinebotModelProfile.genericTFT.hasThrottleDiagnostics)
         XCTAssertNil(NinebotModelProfile.suggested(for: "UNKNOWN"))
         XCTAssertNil(NinebotModelProfile.suggested(for: nil))
@@ -133,7 +138,7 @@ final class NinebotCoreTests: XCTestCase {
 
     func testFirmwareCatalogHasUniqueNamesAndValidReleaseMetadata() throws {
         XCTAssertEqual(Set(FirmwareAssetCatalog.all.map(\.fileName)).count, FirmwareAssetCatalog.all.count)
-        XCTAssertEqual(FirmwareAssetCatalog.all.count, 39)
+        XCTAssertEqual(FirmwareAssetCatalog.all.count, 41)
         for firmware in FirmwareAssetCatalog.all {
             XCTAssertEqual(firmware.sha256.count, 64, firmware.fileName)
             XCTAssertTrue(firmware.sha256.allSatisfy(\.isHexDigit), firmware.fileName)
@@ -141,7 +146,7 @@ final class NinebotCoreTests: XCTestCase {
             XCTAssertEqual(firmware.downloadURL.lastPathComponent, firmware.fileName)
         }
         XCTAssertEqual(FirmwareAssetCatalog.releasePageURL.absoluteString,
-                       "https://github.com/Boos4721/NinebotDebug-iOS/releases/tag/ios-v2.8.7")
+                       "https://github.com/Boos4721/NinebotDebug-iOS/releases/tag/ios-v2.8.8")
         XCTAssertEqual(FirmwareAssetCatalog.item(named: "tft_2.5.15_firmware.bin")?.sha256,
                        "e4fe099ca788b1b90da9910602695ac3bbfdcb0723e3e00ea5c1bb0b50cc4be2")
     }
@@ -149,15 +154,55 @@ final class NinebotCoreTests: XCTestCase {
     func testFirmwareDownloadRoutesAndProxyValidation() throws {
         let firmware = try XCTUnwrap(FirmwareAssetCatalog.item(named: "tft_2.5.15_firmware.bin"))
         XCTAssertEqual(firmware.downloadURL.absoluteString,
-                       "https://github.com/Boos4721/NinebotDebug-iOS/releases/download/ios-v2.8.7/tft_2.5.15_firmware.bin")
+                       "https://raw.githubusercontent.com/Boos4721/NinebotDebug-iOS/main/FirmwareAssets/tft_2.5.15_firmware.bin")
         for route in [FirmwareDownloadRoute.ghProxyCom, .githubTbap, .ghm, .ghProxyCDN] {
             XCTAssertEqual(route.url(for: firmware).absoluteString,
-                           "https://\(route.rawValue)/https://github.com/Boos4721/NinebotDebug-iOS/releases/download/ios-v2.8.7/tft_2.5.15_firmware.bin")
+                           "https://\(route.rawValue)/\(firmware.downloadURL.absoluteString)")
         }
         XCTAssertEqual(FirmwareDownloadRoute.default, .ghProxyCom)
         XCTAssertEqual(FirmwareDownloadRoute.github.fallback, .ghProxyCom)
         XCTAssertEqual(FirmwareDownloadRoute.ghm.fallback, .github)
         XCTAssertEqual(FirmwareDownloadRoute.ghProxyCDN.url(for: firmware).host, "cdn.gh-proxy.org")
+    }
+
+    func testFirmwareManifestParsesRepositoryAssetsAndAppUpdate() throws {
+        let manifest = try FirmwareManifest.parse(manifestData(path: "FirmwareAssets/test.bin"))
+        let item = try XCTUnwrap(manifest.item(named: "test.bin"))
+
+        XCTAssertEqual(manifest.revision, "fixture-1")
+        XCTAssertEqual(item.kind, .tft)
+        XCTAssertEqual(item.profiles, [NinebotModelProfile.genericTFT.rawValue])
+        XCTAssertTrue(item.isEncrypted)
+        XCTAssertEqual(item.downloadURL.absoluteString,
+                       "https://raw.githubusercontent.com/Boos4721/NinebotDebug-iOS/main/FirmwareAssets/test.bin")
+        XCTAssertEqual(manifest.configuration.iosUpdate?.versionName, "2.8.8")
+    }
+
+    func testFirmwareManifestRejectsUnsafePathsAndDuplicateNames() throws {
+        for path in ["FirmwareAssets/../test.bin", "FirmwareAssets/%2e%2e/test.bin", "FirmwareAssets\\test.bin"] {
+            XCTAssertThrowsError(try FirmwareManifest.parse(manifestData(path: path)), path)
+        }
+
+        XCTAssertThrowsError(try FirmwareManifest.parse(manifestData(path: "FirmwareAssets/test.bin", duplicate: true)))
+    }
+
+    private func manifestData(path: String, duplicate: Bool = false) throws -> Data {
+        let item: [String: Any] = [
+            "fileName": "test.bin",
+            "displayName": "Test firmware",
+            "kind": "tft",
+            "profiles": [NinebotModelProfile.genericTFT.rawValue],
+            "path": path,
+            "size": 4,
+            "sha256": String(repeating: "a", count: 64),
+            "encrypted": true
+        ]
+        return try JSONSerialization.data(withJSONObject: [
+            "schemaVersion": 1,
+            "revision": "fixture-1",
+            "appUpdate": ["iosVersionCode": 80, "iosVersionName": "2.8.8"],
+            "firmware": duplicate ? [item, item] : [item]
+        ])
     }
 
     func testReleaseFirmwareValidatesDownloadedBytes() throws {

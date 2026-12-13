@@ -14,6 +14,7 @@
 		A10000000000000000000008 /* NinebotWiFiOTA.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000011 /* NinebotWiFiOTA.swift */; };
 		A10000000000000000000009 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000012 /* Assets.xcassets */; };
 		A10000000000000000000010 /* NinebotFirmwareDownload.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000013 /* NinebotFirmwareDownload.swift */; };
+		A10000000000000000000011 /* package_firmware.json in Resources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000014 /* package_firmware.json */; };
 /* End PBXBuildFile section */
 /* Begin PBXContainerItemProxy section */
 		A30000000000000000000001 /* PBXContainerItemProxy */ = {isa = PBXContainerItemProxy; containerPortal = A40000000000000000000001 /* Project object */; proxyType = 1; remoteGlobalIDString = A50000000000000000000001; remoteInfo = NinebotDebug; };
@@ -31,6 +32,7 @@
 		A20000000000000000000011 /* NinebotWiFiOTA.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NinebotWiFiOTA.swift; sourceTree = "<group>"; };
 		A20000000000000000000012 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		A20000000000000000000013 /* NinebotFirmwareDownload.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NinebotFirmwareDownload.swift; sourceTree = "<group>"; };
+		A20000000000000000000014 /* package_firmware.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = package_firmware.json; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 /* Begin PBXFrameworksBuildPhase section */
 		A60000000000000000000001 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
@@ -38,7 +40,7 @@
 /* End PBXFrameworksBuildPhase section */
 /* Begin PBXGroup section */
 		A70000000000000000000001 = {isa = PBXGroup; children = (A70000000000000000000002 /* NinebotDebug-iOS */, A70000000000000000000003 /* Products */, ); sourceTree = "<group>"; };
-		A70000000000000000000002 /* NinebotDebug-iOS */ = {isa = PBXGroup; children = (A70000000000000000000004 /* Sources */, A70000000000000000000005 /* Tests */, A20000000000000000000004 /* Info.plist */, A20000000000000000000012 /* Assets.xcassets */, ); sourceTree = "<group>"; };
+		A70000000000000000000002 /* NinebotDebug-iOS */ = {isa = PBXGroup; children = (A70000000000000000000004 /* Sources */, A70000000000000000000005 /* Tests */, A20000000000000000000004 /* Info.plist */, A20000000000000000000012 /* Assets.xcassets */, A20000000000000000000014 /* package_firmware.json */, ); sourceTree = "<group>"; };
 		A70000000000000000000003 /* Products */ = {isa = PBXGroup; children = (A20000000000000000000007 /* NinebotDebug.app */, A20000000000000000000008 /* NinebotDebugTests.xctest */, ); name = Products; sourceTree = "<group>"; };
 		A70000000000000000000004 /* Sources */ = {isa = PBXGroup; children = (A20000000000000000000001 /* NinebotApp.swift */, A20000000000000000000002 /* NinebotCore.swift */, A20000000000000000000003 /* NinebotBLE.swift */, A20000000000000000000009 /* NinebotPortCore.swift */, A20000000000000000000010 /* NinebotRemoteConfig.swift */, A20000000000000000000011 /* NinebotWiFiOTA.swift */, A20000000000000000000013 /* NinebotFirmwareDownload.swift */, ); path = Sources; sourceTree = "<group>"; };
 		A70000000000000000000005 /* Tests */ = {isa = PBXGroup; children = (A20000000000000000000006 /* NinebotCoreTests.swift */, ); path = Tests; sourceTree = "<group>"; };
@@ -51,7 +53,7 @@
 		A40000000000000000000001 /* Project object */ = {isa = PBXProject; attributes = {BuildIndependentTargetsInParallel = 1; LastUpgradeCheck = 1600; TargetAttributes = {A50000000000000000000001 = {CreatedOnToolsVersion = 16.0; }; A50000000000000000000002 = {CreatedOnToolsVersion = 16.0; TestTargetID = A50000000000000000000001; }; }; }; buildConfigurationList = A80000000000000000000001 /* Build configuration list for PBXProject "NinebotDebug" */; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; hasScannedForEncodings = 0; knownRegions = (en, Base, ); mainGroup = A70000000000000000000001; productRefGroup = A70000000000000000000003 /* Products */; projectDirPath = ""; projectRoot = ""; targets = (A50000000000000000000001 /* NinebotDebug */, A50000000000000000000002 /* NinebotDebugTests */, ); };
 /* End PBXProject section */
 /* Begin PBXResourcesBuildPhase section */
-		A90000000000000000000002 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000009 /* Assets.xcassets in Resources */, ); runOnlyForDeploymentPostprocessing = 0; };
+		A90000000000000000000002 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000009 /* Assets.xcassets in Resources */, A10000000000000000000011 /* package_firmware.json in Resources */, ); runOnlyForDeploymentPostprocessing = 0; };
 		A90000000000000000000004 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXResourcesBuildPhase section */
 /* Begin PBXSourcesBuildPhase section */
