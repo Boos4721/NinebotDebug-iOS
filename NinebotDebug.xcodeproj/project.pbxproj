@@ -13,6 +13,7 @@
 		A10000000000000000000006 /* NinebotPortCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000009 /* NinebotPortCore.swift */; };
 		A10000000000000000000007 /* NinebotRemoteConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000010 /* NinebotRemoteConfig.swift */; };
 		A10000000000000000000008 /* NinebotWiFiOTA.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000011 /* NinebotWiFiOTA.swift */; };
+		A10000000000000000000009 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000012 /* Assets.xcassets */; };
 /* End PBXBuildFile section */
 /* Begin PBXContainerItemProxy section */
 		A30000000000000000000001 /* PBXContainerItemProxy */ = {isa = PBXContainerItemProxy; containerPortal = A40000000000000000000001 /* Project object */; proxyType = 1; remoteGlobalIDString = A50000000000000000000001; remoteInfo = NinebotDebug; };
@@ -29,6 +30,7 @@
 		A20000000000000000000009 /* NinebotPortCore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NinebotPortCore.swift; sourceTree = "<group>"; };
 		A20000000000000000000010 /* NinebotRemoteConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NinebotRemoteConfig.swift; sourceTree = "<group>"; };
 		A20000000000000000000011 /* NinebotWiFiOTA.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NinebotWiFiOTA.swift; sourceTree = "<group>"; };
+		A20000000000000000000012 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 /* Begin PBXFrameworksBuildPhase section */
 		A60000000000000000000001 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
@@ -36,7 +38,7 @@
 /* End PBXFrameworksBuildPhase section */
 /* Begin PBXGroup section */
 		A70000000000000000000001 = {isa = PBXGroup; children = (A70000000000000000000002 /* NinebotDebug-iOS */, A70000000000000000000003 /* Products */, ); sourceTree = "<group>"; };
-		A70000000000000000000002 /* NinebotDebug-iOS */ = {isa = PBXGroup; children = (A70000000000000000000004 /* Sources */, A70000000000000000000005 /* Tests */, A20000000000000000000004 /* Info.plist */, A20000000000000000000005 /* FirmwareAssets */, ); sourceTree = "<group>"; };
+		A70000000000000000000002 /* NinebotDebug-iOS */ = {isa = PBXGroup; children = (A70000000000000000000004 /* Sources */, A70000000000000000000005 /* Tests */, A20000000000000000000004 /* Info.plist */, A20000000000000000000005 /* FirmwareAssets */, A20000000000000000000012 /* Assets.xcassets */, ); sourceTree = "<group>"; };
 		A70000000000000000000003 /* Products */ = {isa = PBXGroup; children = (A20000000000000000000007 /* NinebotDebug.app */, A20000000000000000000008 /* NinebotDebugTests.xctest */, ); name = Products; sourceTree = "<group>"; };
 		A70000000000000000000004 /* Sources */ = {isa = PBXGroup; children = (A20000000000000000000001 /* NinebotApp.swift */, A20000000000000000000002 /* NinebotCore.swift */, A20000000000000000000003 /* NinebotBLE.swift */, A20000000000000000000009 /* NinebotPortCore.swift */, A20000000000000000000010 /* NinebotRemoteConfig.swift */, A20000000000000000000011 /* NinebotWiFiOTA.swift */, ); path = Sources; sourceTree = "<group>"; };
 		A70000000000000000000005 /* Tests */ = {isa = PBXGroup; children = (A20000000000000000000006 /* NinebotCoreTests.swift */, ); path = Tests; sourceTree = "<group>"; };
@@ -49,7 +51,7 @@
 		A40000000000000000000001 /* Project object */ = {isa = PBXProject; attributes = {BuildIndependentTargetsInParallel = 1; LastUpgradeCheck = 1600; TargetAttributes = {A50000000000000000000001 = {CreatedOnToolsVersion = 16.0; }; A50000000000000000000002 = {CreatedOnToolsVersion = 16.0; TestTargetID = A50000000000000000000001; }; }; }; buildConfigurationList = A80000000000000000000001 /* Build configuration list for PBXProject "NinebotDebug" */; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; hasScannedForEncodings = 0; knownRegions = (en, Base, ); mainGroup = A70000000000000000000001; productRefGroup = A70000000000000000000003 /* Products */; projectDirPath = ""; projectRoot = ""; targets = (A50000000000000000000001 /* NinebotDebug */, A50000000000000000000002 /* NinebotDebugTests */, ); };
 /* End PBXProject section */
 /* Begin PBXResourcesBuildPhase section */
-		A90000000000000000000002 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000004 /* FirmwareAssets in Resources */, ); runOnlyForDeploymentPostprocessing = 0; };
+		A90000000000000000000002 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000004 /* FirmwareAssets in Resources */, A10000000000000000000009 /* Assets.xcassets in Resources */, ); runOnlyForDeploymentPostprocessing = 0; };
 		A90000000000000000000004 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXResourcesBuildPhase section */
 /* Begin PBXSourcesBuildPhase section */
@@ -62,8 +64,8 @@
 /* Begin XCBuildConfiguration section */
 		AB0000000000000000000001 /* Project Debug */ = {isa = XCBuildConfiguration; buildSettings = {ALWAYS_SEARCH_USER_PATHS = NO; CLANG_ENABLE_MODULES = YES; IPHONEOS_DEPLOYMENT_TARGET = 16.0; SDKROOT = iphoneos; SWIFT_VERSION = 5.0; }; name = Debug; };
 		AB0000000000000000000002 /* Project Release */ = {isa = XCBuildConfiguration; buildSettings = {ALWAYS_SEARCH_USER_PATHS = NO; CLANG_ENABLE_MODULES = YES; IPHONEOS_DEPLOYMENT_TARGET = 16.0; SDKROOT = iphoneos; SWIFT_VERSION = 5.0; }; name = Release; };
-		AB0000000000000000000003 /* App Debug */ = {isa = XCBuildConfiguration; buildSettings = {CODE_SIGN_STYLE = Automatic; ENABLE_TESTABILITY = YES; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = Info.plist; IPHONEOS_DEPLOYMENT_TARGET = 16.0; PRODUCT_BUNDLE_IDENTIFIER = com.reawork.NinebotDebug.iOS; PRODUCT_NAME = "$(TARGET_NAME)"; SWIFT_EMIT_LOC_STRINGS = YES; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; }; name = Debug; };
-		AB0000000000000000000004 /* App Release */ = {isa = XCBuildConfiguration; buildSettings = {CODE_SIGN_STYLE = Automatic; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = Info.plist; IPHONEOS_DEPLOYMENT_TARGET = 16.0; PRODUCT_BUNDLE_IDENTIFIER = com.reawork.NinebotDebug.iOS; PRODUCT_NAME = "$(TARGET_NAME)"; SWIFT_EMIT_LOC_STRINGS = YES; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; }; name = Release; };
+		AB0000000000000000000003 /* App Debug */ = {isa = XCBuildConfiguration; buildSettings = {ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; CODE_SIGN_STYLE = Automatic; ENABLE_TESTABILITY = YES; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = Info.plist; IPHONEOS_DEPLOYMENT_TARGET = 16.0; PRODUCT_BUNDLE_IDENTIFIER = com.reawork.NinebotDebug.iOS; PRODUCT_NAME = "$(TARGET_NAME)"; SWIFT_EMIT_LOC_STRINGS = YES; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; }; name = Debug; };
+		AB0000000000000000000004 /* App Release */ = {isa = XCBuildConfiguration; buildSettings = {ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; CODE_SIGN_STYLE = Automatic; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = Info.plist; IPHONEOS_DEPLOYMENT_TARGET = 16.0; PRODUCT_BUNDLE_IDENTIFIER = com.reawork.NinebotDebug.iOS; PRODUCT_NAME = "$(TARGET_NAME)"; SWIFT_EMIT_LOC_STRINGS = YES; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; }; name = Release; };
 		AB0000000000000000000005 /* Tests Debug */ = {isa = XCBuildConfiguration; buildSettings = {BUNDLE_LOADER = "$(TEST_HOST)"; GENERATE_INFOPLIST_FILE = YES; IPHONEOS_DEPLOYMENT_TARGET = 16.0; PRODUCT_BUNDLE_IDENTIFIER = com.reawork.NinebotDebugTests; PRODUCT_NAME = "$(TARGET_NAME)"; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; TEST_HOST = "$(BUILT_PRODUCTS_DIR)/NinebotDebug.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/NinebotDebug"; }; name = Debug; };
 		AB0000000000000000000006 /* Tests Release */ = {isa = XCBuildConfiguration; buildSettings = {BUNDLE_LOADER = "$(TEST_HOST)"; GENERATE_INFOPLIST_FILE = YES; IPHONEOS_DEPLOYMENT_TARGET = 16.0; PRODUCT_BUNDLE_IDENTIFIER = com.reawork.NinebotDebugTests; PRODUCT_NAME = "$(TARGET_NAME)"; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; TEST_HOST = "$(BUILT_PRODUCTS_DIR)/NinebotDebug.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/NinebotDebug"; }; name = Release; };
 /* End XCBuildConfiguration section */

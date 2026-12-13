@@ -1,17 +1,6 @@
 import Foundation
 import Combine
 
-struct StartupNotice: Equatable {
-    let enabled: Bool
-    let title: String
-    let content: String
-    let contact: String
-
-    var identity: String { "\(title)\n\(content)\n\(contact)" }
-
-    static let none = StartupNotice(enabled: false, title: "", content: "", contact: "")
-}
-
 struct RemoteUpdateInfo: Equatable {
     let versionCode: Int
     let versionName: String
@@ -28,13 +17,12 @@ struct RemoteUpdateInfo: Equatable {
 }
 
 struct RemoteConfiguration: Equatable {
-    let notice: StartupNotice
     let iosUpdate: RemoteUpdateInfo?
 }
 
 @MainActor
 final class RemoteConfigurationService: ObservableObject {
-    @Published private(set) var configuration = RemoteConfiguration(notice: .none, iosUpdate: nil)
+    @Published private(set) var configuration = RemoteConfiguration(iosUpdate: nil)
 
     private let url = URL(string: "https://gitee.com/EVWD1337/NinebotDebug/raw/master/version.json")!
     private let cacheKey = "ninebot.remote-config.v1"
@@ -65,13 +53,6 @@ final class RemoteConfigurationService: ObservableObject {
             guard let value = json[key] as? String else { return "" }
             return String(value.trimmingCharacters(in: .whitespacesAndNewlines).prefix(limit))
         }
-        let content = string("fdContent", limit: 6000)
-        let notice = StartupNotice(
-            enabled: (json["fd"] as? Bool) == true && !content.isEmpty,
-            title: string("fdTitle", limit: 160),
-            content: content,
-            contact: string("fdContact", limit: 300)
-        )
         let buildCode = max(0, json["iosVersionCode"] as? Int ?? 0)
         let minimumCode = max(0, json["iosMinSupportedVersionCode"] as? Int ?? 0)
         let name = string("iosVersionName", limit: 80)
@@ -81,7 +62,7 @@ final class RemoteConfigurationService: ObservableObject {
             ? RemoteUpdateInfo(versionCode: buildCode, versionName: name, minimumVersionCode: minimumCode,
                                releaseNotes: notes, downloadURL: download)
             : nil
-        return RemoteConfiguration(notice: notice, iosUpdate: update)
+        return RemoteConfiguration(iosUpdate: update)
     }
 
     private func useCacheIfFresh() {

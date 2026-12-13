@@ -28,6 +28,12 @@ jobs:
           cat > "$NOTES_PATH" <<'NOTES'
           SwiftUI and CoreBluetooth port of NinebotDebug for iOS 16 and later.
 
+          - English app name and a new instrument display icon.
+          - Light, dark, and system appearance with a saved preference.
+          - Generic TFT profile for manually imported, compatible BIN firmware.
+          - Removed the upstream startup notice; iOS update metadata remains available.
+          - Includes 38 firmware assets with size and SHA-256 validation.
+
           The attached IPA is unsigned. Import it into AltStore or SideStore and sign it with your Apple account before installing.
 
           BLE, Wi-Fi OTA, and firmware behavior have not been verified on scooter hardware. TFT flash extraction remains unsupported.

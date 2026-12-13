@@ -14,6 +14,7 @@ enum NinebotModelProfile: String, CaseIterable, Identifiable {
     case cz90 = "Cz90"
     case nzmix = "NZMIX"
     case f90m = "F90M / 老款 FZMix"
+    case genericTFT = "通用 TFT（仅导入 BIN）"
 
     var id: String { rawValue }
 
@@ -59,6 +60,7 @@ enum NinebotModelProfile: String, CaseIterable, Identifiable {
         case .cz90: return ["CZ90_DIS_v1323_stock.bin", "CZ90_DIS_v1323_speed.bin"]
         case .nzmix: return ["NZMIX_DIS_v318_stock.bin", "NZMIX_DIS_v314_displayv4.bin"]
         case .f90m: return ["F90M_DIS_v2_5_11_speed.bin"]
+        case .genericTFT: return []
         }
     }
 
@@ -68,7 +70,7 @@ enum NinebotModelProfile: String, CaseIterable, Identifiable {
         case .mz3, .fz330, .fz3110, .mzmax2025: return ["MZ3_30_TFT_v607_stock.bin", "MZ3_30_TFT_v607_egg.bin"]
         case .f2z: return []
         case .f2zMax: return ["F2Z_110MAX_TFT_v342.bin"]
-        case .mmax2, .mzmix25, .cz90, .nzmix, .f90m: return []
+        case .mmax2, .mzmix25, .cz90, .nzmix, .f90m, .genericTFT: return []
         }
     }
 

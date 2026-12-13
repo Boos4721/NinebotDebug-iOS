@@ -8,7 +8,9 @@ SwiftUI and CoreBluetooth port of [EVWD1337/NinebotDebug](https://github.com/EVW
 - Model profile suggestions, 38 integrity-checked firmware assets, document import/export, and TEA/XTEA conversion.
 - DIS/TFT Bluetooth IAP and TFT Wi-Fi TCP OTA on port 16868. Read TFT hotspot credentials over BLE, then join that hotspot in iOS Settings before starting Wi-Fi OTA.
 - MZMIX2024 F0/F1 lighting, F2/F3 throttle diagnostics/settings, F4 power diagnostics, F5 peak-light settings, and F7 display repair controls.
-- Remote startup notice and iOS update metadata with a seven-day cache fallback.
+- Generic TFT profile for manually imported BIN files, without automatic firmware recommendations.
+- Light and dark themes with a saved preference and an option to follow the system. The app is named NinebotDebug and includes an instrument-themed icon.
+- iOS update metadata with a seven-day cache fallback. Legacy upstream startup notices are ignored.
 
 ## Build and test
 

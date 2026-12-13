@@ -29,6 +29,14 @@ final class NinebotCoreTests: XCTestCase {
         XCTAssertNil(NinebotModelProfile.suggested(for: "2PDA1234567890"))
     }
 
+    func testGenericTFTProfileOnlyUsesImportedFirmware() {
+        XCTAssertTrue(NinebotModelProfile.genericTFT.disFirmware.isEmpty)
+        XCTAssertTrue(NinebotModelProfile.genericTFT.tftFirmware.isEmpty)
+        XCTAssertFalse(NinebotModelProfile.genericTFT.hasThrottleDiagnostics)
+        XCTAssertNil(NinebotModelProfile.suggested(for: "UNKNOWN"))
+        XCTAssertNil(NinebotModelProfile.suggested(for: nil))
+    }
+
     func testFirmwareCatalogHasUniqueNamesAndValidBundledAssets() throws {
         XCTAssertEqual(Set(FirmwareAssetCatalog.all.map(\.fileName)).count, FirmwareAssetCatalog.all.count)
         for firmware in FirmwareAssetCatalog.all {
@@ -102,9 +110,6 @@ final class NinebotCoreTests: XCTestCase {
 
     func testRemoteConfigurationAcceptsOnlyHTTPSDownloadURL() {
         let json: [String: Any] = [
-            "fd": true,
-            "fdTitle": "维护公告",
-            "fdContent": "请先核实车型。",
             "iosVersionCode": 999,
             "iosVersionName": "2.9.0",
             "iosMinSupportedVersionCode": 77,
@@ -112,9 +117,13 @@ final class NinebotCoreTests: XCTestCase {
             "iosDownloadURL": "http://example.invalid/app.ipa"
         ]
         let configuration = RemoteConfigurationService.parse(json)
-        XCTAssertTrue(configuration.notice.enabled)
-        XCTAssertEqual(configuration.notice.title, "维护公告")
         XCTAssertEqual(configuration.iosUpdate?.versionName, "2.9.0")
         XCTAssertNil(configuration.iosUpdate?.downloadURL)
+    }
+
+    func testRemoteConfigurationIgnoresLegacyNotices() {
+        let legacy: [String: Any] = ["fd": true, "fdTitle": "legacy", "fdContent": "legacy", "fdContact": "legacy"]
+        XCTAssertEqual(RemoteConfigurationService.parse(legacy), RemoteConfigurationService.parse([:]))
+        XCTAssertNil(RemoteConfigurationService.parse(legacy).iosUpdate)
     }
 }
