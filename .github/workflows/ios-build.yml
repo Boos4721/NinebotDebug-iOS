@@ -21,13 +21,20 @@ jobs:
     runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-tft
       - name: Build iOS simulator app
         run: xcodebuild -project NinebotDebug.xcodeproj -scheme NinebotDebug -sdk iphonesimulator -configuration Debug -derivedDataPath "$RUNNER_TEMP/NinebotDerivedData" CODE_SIGNING_ALLOWED=NO build
       - name: Run unit tests
         run: xcodebuild -project NinebotDebug.xcodeproj -scheme NinebotDebug -destination 'platform=iOS Simulator,name=iPhone 17,OS=latest' -derivedDataPath "$RUNNER_TEMP/NinebotDerivedData" -parallel-testing-enabled NO -enableCodeCoverage NO CODE_SIGNING_ALLOWED=NO test
+      - name: Package simulator and corresponding sources
+        run: |
+          ditto -ck --keepParent "$RUNNER_TEMP/NinebotDerivedData/Build/Products/Debug-iphonesimulator/NinebotDebug.app" "$RUNNER_TEMP/NinebotDebug-simulator.zip"
+          Scripts/package-ios-source.sh "$RUNNER_TEMP/NinebotDebug-iOS-source.tar.gz"
       - name: Upload simulator app
         uses: actions/upload-artifact@v4
         with:
           name: NinebotDebug-iOS-simulator
-          path: ${{ runner.temp }}/NinebotDerivedData/Build/Products/Debug-iphonesimulator/NinebotDebug.app
+          path: |
+            ${{ runner.temp }}/NinebotDebug-simulator.zip
+            ${{ runner.temp }}/NinebotDebug-iOS-source.tar.gz
           if-no-files-found: error

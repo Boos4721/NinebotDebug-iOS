@@ -32,7 +32,7 @@ shasum -a 256 -c NinebotDebug-iOS-unsigned.ipa.sha256
 | 页面 | 可以做什么 |
 | --- | --- |
 | 车辆 | 扫描附近仪表、读取身份、临时配对或使用保存在钥匙串中的密钥认证。 |
-| 固件 | 按车型下载 DIS / TFT 固件，导入或导出 BIN，进行 TEA / XTEA 转换。支持蓝牙 IAP 和 TFT Wi-Fi OTA。 |
+| 固件 | 按车型下载 DIS / TFT 固件，导入或导出 BIN，进行 TEA / XTEA 转换。可用 QEMU 离线预览 TFT，支持蓝牙 IAP 和 TFT Wi-Fi OTA。 |
 | 控制与设置 | 切换外观、查看日志、检查更新。MZMIX2024 还提供灯光、转把和功率相关功能。 |
 
 **选择固件**　App 按需下载[固件目录](FirmwareAssets/)中的文件，校验大小和 SHA-256 后缓存在本机。清单可独立更新，点「刷新固件列表」即可获取。使用 TFT 2.5.15 原厂版、优化版或小米主题时，可在「固件」页选择「通用 TFT」。
@@ -41,9 +41,28 @@ shasum -a 256 -c NinebotDebug-iOS-unsigned.ipa.sha256
 
 **功能边界**　当前没有经过验证的 TFT 闪存读取协议，「提取仪表固件」会提示暂不支持。TEA / XTEA 转换只处理已有文件。模拟器测试无法验证实际车辆的蓝牙连接、配对和固件写入。
 
+## 用 QEMU 预览 TFT
+
+打开 **固件 → TFT 仪表 → QEMU 模拟启动**，选好来源后点「启动模拟」。无需配对或连接车辆。此功能已在源码中集成，`ios-v2.8.9` 的 IPA 尚未包含模拟器。
+
+| 手头的文件 | 如何启动 |
+| --- | --- |
+| 原厂 TEA 加密包或 D2X5 明文包 | 在「TFT 仪表」导入完整 BIN，也可以选「通用 TFT」下载 2.5.15 原厂版、优化版或小米主题。模拟器自动在内存里处理加密包。 |
+| 已解包的 `Out` 文件夹 | 直接进入模拟器，点「选择 Out 文件夹」。同一目录里要有 `nuttx_a7_psram_xip.bin` 和 `nuttx_a7.bin`，保留文件开头的 4 字节长度。无需重新打包。 |
+
+也可以选工程根目录。模拟器依次查找 `out/`、所选目录、`build/release/out/` 和 `build/release/`。修改分件后点「重新启动」会重读这两份文件。选择目录不会改动刷写页加载的 BIN。要切回原来的包，点「停止 → 改用已加载的 BIN」。
+
+目前验证的是 **BES2600 TFT 2.5.15**。默认跳过动画，通常需等待几十秒。打开「播放开机动画」可能需要几分钟。QEMU 在本机用 TCI 解释执行，运行时会增加耗电和发热。关闭页面或切到后台会停止模拟。请只加载可信文件，画面中的电量、里程和胎压均为模拟值，不能据此判断实车刷写兼容性。
+
 ## 构建与测试
 
-用 Xcode 打开 [NinebotDebug.xcodeproj](NinebotDebug.xcodeproj)，或在 macOS 仓库根目录执行以下命令。若未安装 iPhone 17 模拟器，请替换成已安装的设备名称。
+在 macOS 安装 Xcode 和以下构建工具。首次编译会按[清单](TFTEmulator/sources.txt)下载并校验约 145 MiB 源码，再为目标架构构建 `NinebotTFTQEMU.framework`。缓存位于 `build/tft-qemu/`，每个架构约需 1 GiB 空间。安装 IPA 的用户无需执行这些步骤。
+
+```sh
+brew install meson ninja cmake pkgconf python
+```
+
+用 Xcode 打开 [NinebotDebug.xcodeproj](NinebotDebug.xcodeproj)，或在仓库根目录执行以下命令。若未安装 iPhone 17 模拟器，请替换成已安装的设备名称。仪表启动测试会加载仓库内的三种 TFT 2.5.15 样本，并将画面保存到 XCTest 附件。
 
 ```sh
 xcodebuild -project NinebotDebug.xcodeproj -scheme NinebotDebug \
@@ -51,8 +70,11 @@ xcodebuild -project NinebotDebug.xcodeproj -scheme NinebotDebug \
   -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO test
 python3 -m unittest discover -s Tests -p 'test_*.py' -v
 Scripts/package-unsigned-ipa.sh
+Scripts/package-ios-source.sh
 ```
 
-本地打包产物位于 `dist/NinebotDebug-iOS-unsigned.ipa`，不包含固件 BIN。推送分支会触发[构建和测试](.github/workflows/ios-build.yml)。发布时同步更新 `Info.plist` 与 [package_firmware.json](package_firmware.json) 的版本和说明，再推送 `ios-v` 加版本号的标签，由[发布流程](.github/workflows/ios-release.yml)生成 IPA 和校验文件。
+本地 IPA 位于 `dist/NinebotDebug-iOS-unsigned.ipa`，不包含仪表固件。源码打包脚本从当前 Git 提交和已校验的依赖缓存生成 `dist/NinebotDebug-iOS-source.tar.gz`。解压后可直接执行 `Scripts/package-unsigned-ipa.sh` 重建。源码包不含固件样本，运行完整测试请使用仓库检出版本。
+
+推送分支会触发[构建和测试](.github/workflows/ios-build.yml)。发布时同步更新 `Info.plist` 与 [package_firmware.json](package_firmware.json) 的版本和说明，再推送 `ios-v` 加版本号的标签，由[发布流程](.github/workflows/ios-release.yml)生成 IPA、校验文件及对应源码包。
 
 本项目用 SwiftUI 和 CoreBluetooth 移植自 [EVWD1337/NinebotDebug](https://github.com/EVWD1337/NinebotDebug)，车型与固件初始基线为 `d5161aa`。[同步任务](.github/workflows/sync-upstream-releases.yml)每六小时检查一次上游发布。详见[许可证](LICENSE)和[第三方声明](THIRD_PARTY_NOTICES.md)。

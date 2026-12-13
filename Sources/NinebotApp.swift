@@ -106,6 +106,7 @@ struct DashboardView: View {
     @State private var parkingLight = LightingProtocol.State.defaults(LightingProtocol.parking)
     @State private var runningLight = LightingProtocol.State.defaults(LightingProtocol.running)
     @State private var firmwareData: Data?
+    @State private var showingTFTEmulator = false
     @State private var rawBackupData: Data?
     @State private var rawBackupName = "tft-firmware-original.raw"
     @State private var firmwareName = "未选择固件"
@@ -233,6 +234,9 @@ struct DashboardView: View {
             }
         }
         .preferredColorScheme(preferredColorScheme)
+        .sheet(isPresented: $showingTFTEmulator) {
+            TFTEmulatorView(firmware: firmwareData, name: firmwareName)
+        }
         .sheet(isPresented: $isImporting) {
             FirmwareDocumentPicker(onCompletion: { result in
                 isImporting = false
@@ -429,6 +433,11 @@ struct DashboardView: View {
                 Spacer()
                 if firmwareData != nil { Button { exportCurrent() } label: { Image(systemName: "square.and.arrow.up") }.buttonStyle(SecondaryButton()) }
             }
+            Button { showingTFTEmulator = true } label: {
+                Label("QEMU 模拟启动", systemImage: "play.rectangle")
+            }.buttonStyle(SecondaryButton()).disabled(firmwareDownloadTask != nil || ble.isBusy)
+            Text("离线预览 TFT 2.5.15。可使用加载的 BIN（明文或 TEA 加密），也可直接选择解包后的 Out 文件夹。")
+                .font(.caption).foregroundStyle(.secondary)
             if importedFirmwareIsEncrypted, let data = firmwareData, firmwareDownloadTask == nil {
                 HStack {
                     Button("TEA 解密") { decrypt(data, variant: .tea) }.buttonStyle(SecondaryButton())

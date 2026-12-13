@@ -1,0 +1,33 @@
+--- a/include/qemu/osdep.h
++++ b/include/qemu/osdep.h
+@@ -844,7 +844,7 @@
+  * Toggle write/execute on the pages marked MAP_JIT
+  * for the current thread.
+  */
+-#ifdef __APPLE__
++#if defined(__APPLE__) && !defined(CONFIG_TCG_INTERPRETER)
+ static inline void qemu_thread_jit_execute(void)
+ {
+     pthread_jit_write_protect_np(true);
+--- a/tcg/region.c
++++ b/tcg/region.c
+@@ -719,7 +719,7 @@
+      */
+     prot = PROT_NONE;
+     flags = MAP_PRIVATE | MAP_ANONYMOUS;
+-#ifdef CONFIG_DARWIN
++#if defined(CONFIG_DARWIN) && !defined(CONFIG_TCG_INTERPRETER)
+     /* Applicable to both iOS and macOS (Apple Silicon). */
+     if (!splitwx) {
+         flags |= MAP_JIT;
+--- a/block/file-posix.c
++++ b/block/file-posix.c
+@@ -50,4 +50,8 @@
++#if defined(__APPLE__) && !defined(HAVE_HOST_BLOCK_DEVICE)
++#include <sys/mount.h>
++#endif
++
+ #if defined(__APPLE__) && (__MACH__) && defined(HAVE_HOST_BLOCK_DEVICE)
+ #include <paths.h>
+ #include <sys/param.h>
+ #include <sys/mount.h>

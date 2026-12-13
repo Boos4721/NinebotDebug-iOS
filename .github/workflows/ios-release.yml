@@ -13,6 +13,7 @@ jobs:
     runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-tft
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -22,6 +23,8 @@ jobs:
           test "$GITHUB_REF_NAME" = "ios-v$(plutil -extract CFBundleShortVersionString raw Info.plist)"
       - name: Build unsigned iOS IPA
         run: Scripts/package-unsigned-ipa.sh "$RUNNER_TEMP/NinebotDebug-iOS-unsigned.ipa"
+      - name: Package corresponding sources
+        run: Scripts/package-ios-source.sh "$RUNNER_TEMP/NinebotDebug-iOS-source.tar.gz"
       - name: Create SHA-256 checksum
         run: |
           IPA_PATH="$RUNNER_TEMP/NinebotDebug-iOS-unsigned.ipa"
@@ -38,7 +41,7 @@ jobs:
           IPA_URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/NinebotDebug-iOS-unsigned.ipa"
           NOTES_TEXT=$(jq -er '.appUpdate.iosReleaseNotes' package_firmware.json)
           cat > "$NOTES_PATH" <<NOTES
-          **[下载 IPA]($IPA_URL)** · [备用下载](https://gh-proxy.com/$IPA_URL) · [SHA-256 校验文件]($IPA_URL.sha256)
+          **[下载 IPA]($IPA_URL)** · [备用下载](https://gh-proxy.com/$IPA_URL) · [SHA-256 校验文件]($IPA_URL.sha256) · [含 QEMU 的完整源码](${IPA_URL%/*}/NinebotDebug-iOS-source.tar.gz)
 
           $NOTES_TEXT
 
@@ -49,6 +52,7 @@ jobs:
           gh release create "$GITHUB_REF_NAME" \
             "$RUNNER_TEMP/NinebotDebug-iOS-unsigned.ipa" \
             "$RUNNER_TEMP/NinebotDebug-iOS-unsigned.ipa.sha256" \
+            "$RUNNER_TEMP/NinebotDebug-iOS-source.tar.gz" \
             "$RUNNER_TEMP/firmware-assets.sha256" \
             --title "NinebotDebug iOS ${GITHUB_REF_NAME#ios-v}" \
             --verify-tag --latest \

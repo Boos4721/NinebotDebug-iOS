@@ -1,0 +1,21 @@
+name: Prepare TFT simulator build
+description: Install native build tools and cache only the verified upstream archives.
+runs:
+  using: composite
+  steps:
+    - name: Install build tools
+      shell: bash
+      run: |
+        for tool in meson ninja cmake pkg-config python3; do
+          if ! command -v "$tool" >/dev/null; then
+            case "$tool" in
+              pkg-config) brew install pkgconf ;;
+              python3) brew install python ;;
+              *) brew install "$tool" ;;
+            esac
+          fi
+        done
+    - uses: actions/cache@v4
+      with:
+        path: build/tft-qemu/downloads
+        key: tft-sources-${{ hashFiles('TFTEmulator/sources.txt') }}
