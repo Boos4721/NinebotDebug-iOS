@@ -39,6 +39,7 @@ jobs:
           - English app name and a new instrument display icon.
           - Light, dark, and system appearance with a saved preference.
           - Generic TFT profile for manually imported, compatible BIN firmware.
+          - Fixed BIN import: presents a system file picker for file-provider items, copies selected BINs into the app, and validates the extension and contents.
           - Removed the upstream startup notice; iOS update metadata remains available.
           - Downloads firmware assets on demand from this release; assets are not bundled in the IPA. Downloads are checked against expected size and SHA-256.
           - Provides direct GitHub and proxy download routes; gh-proxy.com is the default.

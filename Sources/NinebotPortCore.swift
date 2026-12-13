@@ -135,7 +135,7 @@ struct ReleaseFirmware: Identifiable, Hashable {
 }
 
 enum FirmwareAssetCatalog {
-    static let releaseTag = "ios-v2.8.6"
+    static let releaseTag = "ios-v2.8.7"
     static let releasePageURL = URL(string: "https://github.com/Boos4721/NinebotDebug-iOS/releases/tag/\(releaseTag)")!
     static let releaseBaseURL = URL(string: "https://github.com/Boos4721/NinebotDebug-iOS/releases/download/\(releaseTag)")!
     static let all: [ReleaseFirmware] = [

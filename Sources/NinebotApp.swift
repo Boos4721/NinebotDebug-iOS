@@ -9,11 +9,82 @@ struct NinebotDebugApp: App {
 }
 
 struct FirmwareDocument: FileDocument {
-    static var readableContentTypes: [UTType] { [.data] }
+    static var readableContentTypes: [UTType] { [.data, FirmwareFileTypes.binary] }
     var data: Data
     init(data: Data) { self.data = data }
     init(configuration: ReadConfiguration) throws { data = configuration.file.regularFileContents ?? Data() }
     func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents: data) }
+}
+
+enum FirmwareFileTypes {
+    static let binary = UTType(importedAs: "com.reawork.ninebot-firmware-binary", conformingTo: .data)
+}
+
+enum FirmwareFileReader {
+    static func readBIN(from url: URL) throws -> Data {
+        guard url.pathExtension.caseInsensitiveCompare("bin") == .orderedSame else {
+            throw NinebotError.firmware("请选择 .bin 固件文件")
+        }
+
+        let hasSecurityScope = url.startAccessingSecurityScopedResource()
+        defer { if hasSecurityScope { url.stopAccessingSecurityScopedResource() } }
+
+        let coordinator = NSFileCoordinator()
+        var coordinationError: NSError?
+        var readError: Error?
+        var data: Data?
+        coordinator.coordinate(readingItemAt: url, options: [], error: &coordinationError) { coordinatedURL in
+            do { data = try Data(contentsOf: coordinatedURL) }
+            catch { readError = error }
+        }
+        if let readError { throw NinebotError.firmware("读取固件文件失败：\(readError.localizedDescription)") }
+        if let coordinationError { throw NinebotError.firmware("文件 App 无法提供此固件：\(coordinationError.localizedDescription)") }
+        guard let data else { throw NinebotError.firmware("文件 App 未能提供固件内容") }
+        guard !data.isEmpty else { throw NinebotError.firmware("选择的固件文件为空") }
+        return data
+    }
+}
+
+struct FirmwareDocumentPicker: UIViewControllerRepresentable {
+    // Some file providers report BIN files using a dynamic UTI unrelated to public.data.
+    // Accept file items here and validate the extension and bytes after selection.
+    static let allowedContentTypes: [UTType] = [.item]
+    let onCompletion: (Result<[URL], Error>) -> Void
+    let onCancel: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(onCompletion: onCompletion, onCancel: onCancel) }
+
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        makePicker(delegate: context.coordinator)
+    }
+
+    func makePicker(delegate: UIDocumentPickerDelegate) -> UIDocumentPickerViewController {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: Self.allowedContentTypes, asCopy: true)
+        picker.allowsMultipleSelection = false
+        picker.shouldShowFileExtensions = true
+        picker.delegate = delegate
+        return picker
+    }
+
+    func updateUIViewController(_ controller: UIDocumentPickerViewController, context: Context) {}
+
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        private let onCompletion: (Result<[URL], Error>) -> Void
+        private let onCancel: () -> Void
+
+        init(onCompletion: @escaping (Result<[URL], Error>) -> Void, onCancel: @escaping () -> Void) {
+            self.onCompletion = onCompletion
+            self.onCancel = onCancel
+        }
+
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            onCompletion(.success(urls))
+        }
+
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+            onCancel()
+        }
+    }
 }
 
 struct DashboardView: View {
@@ -102,7 +173,6 @@ struct DashboardView: View {
             .navigationTitle("NinebotDebug")
             .navigationBarTitleDisplayMode(.inline)
             .toolbarColorScheme(preferredColorScheme, for: .navigationBar)
-            .fileImporter(isPresented: $isImporting, allowedContentTypes: [.data], allowsMultipleSelection: false, onCompletion: importFirmware)
             .fileExporter(isPresented: $showExport, document: exportDocument, contentType: .data, defaultFilename: exportName) { result in
                 if case .success = result { ble.status = "固件已导出到文件 App" }
             }
@@ -161,6 +231,17 @@ struct DashboardView: View {
             }
         }
         .preferredColorScheme(preferredColorScheme)
+        .sheet(isPresented: $isImporting) {
+            FirmwareDocumentPicker(onCompletion: { result in
+                isImporting = false
+                importFirmware(result)
+            }, onCancel: { isImporting = false })
+            .ignoresSafeArea()
+        }
+        .onOpenURL { url in
+            importingTFT = true
+            importFirmware(.success([url]))
+        }
     }
 
     private var header: some View {
@@ -543,9 +624,7 @@ struct DashboardView: View {
     private func importFirmware(_ result: Result<[URL], Error>) {
         do {
             guard let url = try result.get().first else { return }
-            let access = url.startAccessingSecurityScopedResource(); defer { if access { url.stopAccessingSecurityScopedResource() } }
-            let data = try Data(contentsOf: url, options: .mappedIfSafe)
-            guard !data.isEmpty else { throw NinebotError.firmware("选择的固件文件为空") }
+            let data = try FirmwareFileReader.readBIN(from: url)
             if importingTFT { firmwareData = data; firmwareName = url.lastPathComponent; rawBackupData = data; rawBackupName = url.lastPathComponent + ".original"; importedFirmwareIsEncrypted = true }
             else { disFirmwareData = data; disFirmwareName = url.lastPathComponent; disFirmwareNote = nil }
             if importingTFT { firmwareNote = nil }
@@ -661,7 +740,7 @@ struct PrimaryButton: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View { configuration.label.font(.caption.weight(.semibold)).foregroundStyle(Color.black.opacity(0.9)).padding(.horizontal, 13).padding(.vertical, 11).frame(maxWidth: .infinity).background(Color.cyan.opacity(configuration.isPressed ? 0.7 : 0.95), in: RoundedRectangle(cornerRadius: 12)).scaleEffect(configuration.isPressed ? 0.98 : 1) }
 }
 struct SecondaryButton: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View { configuration.label.font(.caption.weight(.medium)).foregroundStyle(.primary.opacity(0.9)).padding(.horizontal, 12).padding(.vertical, 10).background(Color.primary.opacity(configuration.isPressed ? 0.12 : 0.065), in: RoundedRectangle(cornerRadius: 11)) }
+    func makeBody(configuration: Configuration) -> some View { configuration.label.font(.caption.weight(.medium)).foregroundStyle(.primary.opacity(0.9)).padding(.horizontal, 12).padding(.vertical, 10).background(Color.primary.opacity(configuration.isPressed ? 0.12 : 0.065), in: RoundedRectangle(cornerRadius: 11)).contentShape(RoundedRectangle(cornerRadius: 11)) }
 }
 
 private extension Color {

@@ -1,7 +1,101 @@
 import XCTest
+import UniformTypeIdentifiers
+import UIKit
 @testable import NinebotDebug
 
 final class NinebotCoreTests: XCTestCase {
+    func testFirmwareFileReaderImportsBINAndUppercaseExtension() throws {
+        try withImportDirectory { directory in
+            let expected = Data([0x4E, 0x39, 0x42, 0x54, 0xFF])
+            for name in ["display-firmware.bin", "display-firmware.BIN", "仪表主题.Bin"] {
+                let url = directory.appendingPathComponent(name)
+                try expected.write(to: url)
+                let imported = try FirmwareFileReader.readBIN(from: url)
+                try FileManager.default.removeItem(at: url)
+                XCTAssertEqual(imported, expected)
+            }
+        }
+    }
+
+    func testFirmwareFileReaderRejectsNonBINAndEmptyFiles() throws {
+        try withImportDirectory { directory in
+            let textURL = directory.appendingPathComponent("notes.txt")
+            let emptyURL = directory.appendingPathComponent("empty.bin")
+            try Data("not firmware".utf8).write(to: textURL)
+            try Data().write(to: emptyURL)
+            XCTAssertThrowsError(try FirmwareFileReader.readBIN(from: textURL)) {
+                XCTAssertTrue($0.localizedDescription.contains(".bin"))
+            }
+            XCTAssertThrowsError(try FirmwareFileReader.readBIN(from: emptyURL)) {
+                XCTAssertTrue($0.localizedDescription.contains("为空"))
+            }
+        }
+    }
+
+    func testFirmwareFileReaderRejectsFoldersAndReportsUnavailableBIN() throws {
+        try withImportDirectory { directory in
+            let missingURL = directory.appendingPathComponent("missing.bin")
+            let folderURL = directory.appendingPathComponent("folder.bin", isDirectory: true)
+            try FileManager.default.createDirectory(at: folderURL, withIntermediateDirectories: true)
+            for url in [missingURL, folderURL] {
+                XCTAssertThrowsError(try FirmwareFileReader.readBIN(from: url)) {
+                    XCTAssertTrue($0.localizedDescription.contains("读取固件文件失败") ||
+                                  $0.localizedDescription.contains("无法提供"))
+                }
+            }
+        }
+    }
+
+    @MainActor
+    func testFirmwarePickerAcceptsProviderSpecificItemsAndUsesCopyImport() throws {
+        let picker = FirmwareDocumentPicker(onCompletion: { _ in }, onCancel: {})
+        let coordinator = picker.makeCoordinator()
+        let controller = picker.makePicker(delegate: coordinator)
+        let allowed = FirmwareDocumentPicker.allowedContentTypes
+        let providerType = try XCTUnwrap(UTType(tag: "ninebot-provider-firmware", tagClass: .filenameExtension, conformingTo: .item))
+        for type in [providerType, .data, try XCTUnwrap(UTType(filenameExtension: "bin"))] {
+            XCTAssertTrue(allowed.contains { type.conforms(to: $0) })
+        }
+        XCTAssertEqual(controller.documentPickerMode, .import)
+        XCTAssertFalse(controller.allowsMultipleSelection)
+        XCTAssertTrue(controller.delegate === coordinator)
+        XCTAssertTrue(FirmwareFileTypes.binary.conforms(to: .data))
+        XCTAssertTrue(FirmwareDocument.readableContentTypes.contains(FirmwareFileTypes.binary))
+    }
+
+    func testAppRegistersBINExtensionAsImportedData() throws {
+        let importedTypes = try XCTUnwrap(Bundle.main.infoDictionary?["UTImportedTypeDeclarations"] as? [[String: Any]])
+        let firmwareType = try XCTUnwrap(importedTypes.first { $0["UTTypeIdentifier"] as? String == FirmwareFileTypes.binary.identifier })
+        let conformsTo = try XCTUnwrap(firmwareType["UTTypeConformsTo"] as? [String])
+        let tagSpecification = try XCTUnwrap(firmwareType["UTTypeTagSpecification"] as? [String: Any])
+        XCTAssertTrue(conformsTo.contains(UTType.data.identifier))
+        XCTAssertEqual(tagSpecification["public.filename-extension"] as? [String], ["bin"])
+    }
+
+    @MainActor
+    func testFirmwarePickerSelectionAndCancellationHaveSeparateCallbacks() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("display.bin")
+        var selected: [URL]?
+        var cancellationCount = 0
+        let picker = FirmwareDocumentPicker(onCompletion: { selected = try? $0.get() },
+                                            onCancel: { cancellationCount += 1 })
+        let coordinator = picker.makeCoordinator()
+        let controller = picker.makePicker(delegate: coordinator)
+        coordinator.documentPickerWasCancelled(controller)
+        XCTAssertEqual(cancellationCount, 1)
+        XCTAssertNil(selected)
+        coordinator.documentPicker(controller, didPickDocumentsAt: [url])
+        XCTAssertEqual(selected, [url])
+        XCTAssertEqual(cancellationCount, 1)
+    }
+
+    private func withImportDirectory(_ body: (URL) throws -> Void) throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try body(directory)
+    }
+
     func testFirmwareCipherRoundTripsClassicAndXTEA() throws {
         let payload = Data((0..<257).map { UInt8(truncatingIfNeeded: $0 * 17) })
         for variant in [NinebotTEAVariant.tea, .xtea] {
@@ -47,7 +141,7 @@ final class NinebotCoreTests: XCTestCase {
             XCTAssertEqual(firmware.downloadURL.lastPathComponent, firmware.fileName)
         }
         XCTAssertEqual(FirmwareAssetCatalog.releasePageURL.absoluteString,
-                       "https://github.com/Boos4721/NinebotDebug-iOS/releases/tag/ios-v2.8.6")
+                       "https://github.com/Boos4721/NinebotDebug-iOS/releases/tag/ios-v2.8.7")
         XCTAssertEqual(FirmwareAssetCatalog.item(named: "tft_2.5.15_firmware.bin")?.sha256,
                        "e4fe099ca788b1b90da9910602695ac3bbfdcb0723e3e00ea5c1bb0b50cc4be2")
     }
@@ -55,10 +149,10 @@ final class NinebotCoreTests: XCTestCase {
     func testFirmwareDownloadRoutesAndProxyValidation() throws {
         let firmware = try XCTUnwrap(FirmwareAssetCatalog.item(named: "tft_2.5.15_firmware.bin"))
         XCTAssertEqual(firmware.downloadURL.absoluteString,
-                       "https://github.com/Boos4721/NinebotDebug-iOS/releases/download/ios-v2.8.6/tft_2.5.15_firmware.bin")
+                       "https://github.com/Boos4721/NinebotDebug-iOS/releases/download/ios-v2.8.7/tft_2.5.15_firmware.bin")
         for route in [FirmwareDownloadRoute.ghProxyCom, .githubTbap, .ghm, .ghProxyCDN] {
             XCTAssertEqual(route.url(for: firmware).absoluteString,
-                           "https://\(route.rawValue)/https://github.com/Boos4721/NinebotDebug-iOS/releases/download/ios-v2.8.6/tft_2.5.15_firmware.bin")
+                           "https://\(route.rawValue)/https://github.com/Boos4721/NinebotDebug-iOS/releases/download/ios-v2.8.7/tft_2.5.15_firmware.bin")
         }
         XCTAssertEqual(FirmwareDownloadRoute.default, .ghProxyCom)
         XCTAssertEqual(FirmwareDownloadRoute.github.fallback, .ghProxyCom)
