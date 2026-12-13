@@ -5,6 +5,41 @@ import UIKit
 
 @MainActor
 final class NinebotPairingTests: XCTestCase {
+    func testPairingBurstDuringPreparationDoesNotAffectNextReply() async throws {
+        let dashboard = try PairingDashboard()
+        defer { dashboard.controller.disconnect() }
+        try await dashboard.identify()
+        dashboard.controller.pairTemporarily()
+        try await dashboard.waitForWrites(2)
+
+        // The dashboard can answer the warm-up writes before we ask for confirmation.
+        let waiting = try dashboard.pairingResponse(result: 0, counter: 6)
+        dashboard.controller.receiveNotification(waiting + waiting)
+        dashboard.controller.receiveNotification(waiting.prefix(5))
+        try await dashboard.waitForWrites(5)
+        XCTAssertTrue(dashboard.controller.isHandshaking)
+        let rejection = try dashboard.pairingResponse(result: 2, counter: 6)
+        dashboard.controller.receiveNotification(waiting.suffix(8) + rejection)
+        try await dashboard.waitForCompletion()
+        XCTAssertTrue(dashboard.controller.status.contains("拒绝临时配对"))
+        XCTAssertTrue(dashboard.saved.isEmpty)
+    }
+
+    func testPairingFramesAcceptNonZeroBasedNotificationSlices() throws {
+        let dashboard = try PairingDashboard()
+        let cipher = try dashboard.session(for: Data(repeating: 0xCA, count: 16))
+        let reply = dashboard.reply(command: 0x5D, result: 1)
+        let wire = try cipher.encryptFrame(counter: 8, frame: reply)
+        let burst = wire + wire
+        let decoded = try cipher.decryptFrame(burst.dropFirst(wire.count))
+        XCTAssertEqual(decoded.counter, 8)
+        XCTAssertTrue(decoded.valid)
+        XCTAssertEqual(decoded.plain, reply)
+        XCTAssertEqual(try cipher.encryptFrame(counter: 8, frame: (reply + reply).suffix(reply.count)), wire)
+        XCTAssertThrowsError(try cipher.decryptFrame(wire.dropFirst()))
+        XCTAssertThrowsError(try cipher.encryptFrame(counter: 8, frame: reply.dropFirst()))
+    }
+
     func testTemporaryPairingCompletesWithFragmentedAndCombinedNotifications() async throws {
         let dashboard = try PairingDashboard()
         defer { dashboard.controller.disconnect() }

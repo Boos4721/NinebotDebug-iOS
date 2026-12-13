@@ -638,6 +638,9 @@ final class NinebotBLEController: NSObject, ObservableObject {
         pumpWrites()
     }
     func receiveNotification(_ chunk: Data) {
+        // Warm-up writes may trigger bursts of unsolicited notifications. They
+        // cannot satisfy a future request, even if the last frame is incomplete.
+        guard pending != nil else { return }
         rxBuffer.append(chunk)
         while rxBuffer.count >= 2 {
             guard let start = rxBuffer.range(of: Data([0x5A,0xA5]))?.lowerBound else {
@@ -649,7 +652,7 @@ final class NinebotBLEController: NSObject, ObservableObject {
             // Data retains its indices when bytes are removed from the front.
             let length = Int(rxBuffer[rxBuffer.startIndex + 2]) + 13
             guard rxBuffer.count >= length else { return }
-            let wire = Data(rxBuffer.prefix(length))
+            let wire = rxBuffer.prefix(length)
             rxBuffer.removeFirst(length)
             if rxBuffer.isEmpty { rxBuffer = Data() }
             guard let pending, let encryption else { continue }
@@ -686,6 +689,7 @@ final class NinebotBLEController: NSObject, ObservableObject {
     private func completePending(with result: Result<Data, Error>) {
         guard let pending else { return }
         self.pending = nil
+        rxBuffer = Data()
         writeTimeout?.cancel()
         writeTimeout = nil
         pending.continuation.resume(with: result)

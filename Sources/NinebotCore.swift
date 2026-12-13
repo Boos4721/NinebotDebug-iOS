@@ -185,25 +185,36 @@ struct Encryption2 {
         let fallback = ascii.count > 16 ? Data(ascii.suffix(16)) : Data(ascii.prefix(16)) + Data(repeating: 0, count: max(0, 16 - ascii.count))
         try establish(password: fallback, auth: auth)
     }
+    // A second frame sliced from a BLE notification can have a nonzero startIndex.
+    private func checkedFrame(_ bytes: Data, encrypted: Bool) throws -> Data {
+        let overhead = encrypted ? 13 : 7
+        guard bytes.count >= overhead else { throw NinebotError.invalidLength }
+        let frame = Data(bytes)
+        guard frame[0] == 0x5A, frame[1] == 0xA5 else { throw NinebotError.invalidFrame }
+        guard Int(frame[2]) + overhead == frame.count else { throw NinebotError.invalidLength }
+        return frame
+    }
     func encryptInitial(_ frame: Data) throws -> Data {
-        guard frame.count >= 3 else { throw NinebotError.invalidFrame }
+        let frame = try checkedFrame(frame, encrypted: false)
         var body = Data(frame.dropFirst(3)); var sum: UInt16 = 0
         for i in body.indices { sum &+= UInt16(frame[i + 3]); body[i] ^= initialMask[i % 16] }
         let c = ~sum
         return Data(frame.prefix(3)) + body + Data([0,0,UInt8(truncatingIfNeeded:c),UInt8(truncatingIfNeeded:c >> 8),0,0])
     }
     func decryptInitial(_ frame: Data) throws -> Data {
-        guard frame.count >= 9 else { throw NinebotError.invalidLength }
+        let frame = try checkedFrame(frame, encrypted: true)
         var out = Data(frame.dropLast(6)); for i in 3..<out.count { out[i] ^= initialMask[(i - 3) % 16] }; return out
     }
     func encryptFrame(counter: UInt16, frame: Data) throws -> Data {
         guard let key = sessionKey, let auth else { throw NinebotError.notAuthenticated }
+        let frame = try checkedFrame(frame, encrypted: false)
         let body = Data(frame.dropFirst(3)); let encrypted = try crypt(body, counter: counter, key: key, auth: auth)
         let tag = try mac(frame, counter: counter, key: key, auth: auth)
         return Data(frame.prefix(3)) + encrypted + tag.prefix(4) + Data([UInt8(counter >> 8), UInt8(truncatingIfNeeded: counter)])
     }
     func decryptFrame(_ frame: Data) throws -> (counter: UInt16, valid: Bool, plain: Data) {
-        guard frame.count >= 9, let key = sessionKey, let auth else { throw NinebotError.invalidLength }
+        guard let key = sessionKey, let auth else { throw NinebotError.notAuthenticated }
+        let frame = try checkedFrame(frame, encrypted: true)
         let counter = UInt16(frame[frame.count - 1]) | UInt16(frame[frame.count - 2]) << 8
         let body = try crypt(Data(frame[3..<(frame.count - 6)]), counter: counter, key: key, auth: auth)
         let plain = Data(frame.prefix(3)) + body
