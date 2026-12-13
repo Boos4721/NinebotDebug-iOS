@@ -1,50 +1,58 @@
 # NinebotDebug for iOS
 
-SwiftUI and CoreBluetooth port of [EVWD1337/NinebotDebug](https://github.com/EVWD1337/NinebotDebug). The firmware and model baseline follows upstream commit d5161aa822aff0bb3890391d7f3416dcca003dd8. Minimum deployment target: iOS 16.
+用 iPhone 或 iPad 连接九号仪表，查看车辆状态、管理 DIS 和 TFT 固件。支持 **iOS / iPadOS 16 及以上**，本项目由社区维护。
 
-## Download for iOS
+**[下载最新版 IPA](https://github.com/Boos4721/NinebotDebug-iOS/releases/latest/download/NinebotDebug-iOS-unsigned.ipa)**　·　[备用下载 · gh-proxy.com](https://gh-proxy.com/https://github.com/Boos4721/NinebotDebug-iOS/releases/latest/download/NinebotDebug-iOS-unsigned.ipa)　·　[更新说明](https://github.com/Boos4721/NinebotDebug-iOS/releases/latest)　·　[SHA-256 校验文件](https://github.com/Boos4721/NinebotDebug-iOS/releases/latest/download/NinebotDebug-iOS-unsigned.ipa.sha256)
 
-**[Download IPA directly from GitHub](https://github.com/Boos4721/NinebotDebug-iOS/releases/download/ios-v2.8.8/NinebotDebug-iOS-unsigned.ipa)** · **[Download through gh-proxy.com](https://gh-proxy.com/https://github.com/Boos4721/NinebotDebug-iOS/releases/download/ios-v2.8.8/NinebotDebug-iOS-unsigned.ipa)** · [All releases](https://github.com/Boos4721/NinebotDebug-iOS/releases)
+> IPA 未签名，下载后需要自行签名安装。遇到「临时配对」闪退，请使用 **2.8.9 或更高版本**。更新 App 无需刷写车辆固件。
 
-The IPA is unsigned. Import it into AltStore or SideStore, then sign it with your Apple account before installing. [SHA-256 checksum](https://github.com/Boos4721/NinebotDebug-iOS/releases/download/ios-v2.8.8/NinebotDebug-iOS-unsigned.ipa.sha256).
+## 安装与更新
 
-## Features
+1. 在 iPhone 或 iPad 上点击 **下载最新版 IPA**，将 `NinebotDebug-iOS-unsigned.ipa` 保存到「文件」App。
+2. 在已配置的 AltStore 或 SideStore 中选择该 IPA，用自己的 Apple 账户签名并安装。
+3. 打开 NinebotDebug，允许蓝牙访问。在「车辆」页连接仪表，等待读取身份完成后再选择配对方式。
 
-- BLE discovery, Ninebot GATT setup, Encryption2 identity, saved-key login, temporary pairing, and Keychain key storage.
-- Model profile suggestions, 41 integrity-checked firmware assets downloaded on demand from this repository, BIN document import/export, and TEA/XTEA conversion. The app fetches `package_firmware.json` at startup and when you refresh the list; firmware binaries are not embedded in the IPA.
-- DIS/TFT Bluetooth IAP and TFT Wi-Fi TCP OTA on port 16868. Read TFT hotspot credentials over BLE, then join that hotspot in iOS Settings before starting Wi-Fi OTA.
-- MZMIX2024 F0/F1 lighting, F2/F3 throttle diagnostics/settings, F4 power diagnostics, F5 peak-light settings, and F7 display repair controls.
-- Generic TFT profile for manually imported BIN files or TFT 2.5.15 Xiaomi-theme, stock, and optimized images.
-- Light and dark themes with a saved preference and an option to follow the system. The app is named NinebotDebug and includes an instrument-themed icon.
-- iOS update metadata with a seven-day cache fallback. Legacy upstream startup notices are ignored.
+已安装的用户可在「控制与设置 → 应用更新」检查版本。需要旧版时，在[历史版本](https://github.com/Boos4721/NinebotDebug-iOS/releases?q=ios-v)中选择 `ios-v` 开头的标签，展开 **Assets** 下载 `.ipa`。`upstream-` 开头的条目是同步的上游资源。
 
-## Build and test
+<details>
+<summary>下载较慢、拿到旧包或想核对文件？</summary>
 
-    xcodebuild -project NinebotDebug.xcodeproj -scheme NinebotDebug \
-      -destination 'platform=iOS Simulator,name=iPhone 17' CODE_SIGNING_ALLOWED=NO test
+备用下载使用第三方代理，缓存可能延迟更新。遇到旧包时，从[最新发布页](https://github.com/Boos4721/NinebotDebug-iOS/releases/latest)的 **Assets** 直接下载该版本的 IPA 和 `.ipa.sha256`。在 macOS 上把两份文件放进同一目录，在该目录运行以下命令。
 
-    xcodebuild -project NinebotDebug.xcodeproj -scheme NinebotDebug \
-      -destination 'generic/platform=iOS' -configuration Release \
-      -derivedDataPath build/DerivedData CODE_SIGNING_ALLOWED=NO build
+```sh
+shasum -a 256 -c NinebotDebug-iOS-unsigned.ipa.sha256
+```
 
-The unit tests cover BIN import and read errors, crypto round trips, model ambiguity, firmware SHA-256/size, remote config URL validation, and protocol frame parsing. Simulator tests do not verify file-provider behavior on a self-signed device, BLE, Wi-Fi association, firmware acceptance, or real vehicle behavior.
+看到 `NinebotDebug-iOS-unsigned.ipa: OK` 表示文件与发布的校验值一致。校验失败时请重新下载同一版本的两个文件。
 
-GitHub Actions runs the simulator build and unit tests on pushes and pull requests. Push a tag such as `ios-v2.8.8` to build an unsigned IPA and publish it as a GitHub Release. Firmware metadata lives in `package_firmware.json`, while binaries live in `FirmwareAssets/`; they can be updated independently of an IPA release.
+</details>
 
-The **Sync Upstream Releases** workflow checks `EVWD1337/NinebotDebug` every six hours and can also run from Actions manually. It mirrors published upstream releases and their assets using `upstream-<tag>` names, keeps iOS releases separate, verifies downloaded asset hashes when GitHub provides them, and skips unchanged releases. The optional `tag` input syncs only that upstream version; omitting it checks all published releases.
+## 常用功能
 
-## Unsigned IPA for AltStore / SideStore
+| 页面 | 可以做什么 |
+| --- | --- |
+| 车辆 | 扫描附近仪表、读取身份、临时配对或使用保存在钥匙串中的密钥认证。 |
+| 固件 | 按车型下载 DIS / TFT 固件，导入或导出 BIN，进行 TEA / XTEA 转换。支持蓝牙 IAP 和 TFT Wi-Fi OTA。 |
+| 控制与设置 | 切换外观、查看日志、检查更新。MZMIX2024 还提供灯光、转把和功率相关功能。 |
 
-Run the packaging script to build the device app and create dist/NinebotDebug-iOS-unsigned.ipa:
+**选择固件**　App 按需下载[固件目录](FirmwareAssets/)中的文件，校验大小和 SHA-256 后缓存在本机。清单可独立更新，点「刷新固件列表」即可获取。使用 TFT 2.5.15 原厂版、优化版或小米主题时，可在「固件」页选择「通用 TFT」。
 
-    Scripts/package-unsigned-ipa.sh
+**写入前**　核对车型和仪表板卡，保留原始恢复包并确保供电稳定。`2PDA` 对应多个车型，需手动确认。「通用 TFT」不会自动验证硬件兼容性。使用 TFT Wi-Fi OTA 时，先通过蓝牙读取热点信息，再到系统设置连接仪表热点。
 
-The unsigned IPA is a re-signing input, not directly installable. Import it into AltStore/SideStore and sign with the user's Apple account. A developer-signed distribution can instead use .github/workflows/ios-ipa.yml with its documented signing secrets.
+**功能边界**　当前没有经过验证的 TFT 闪存读取协议，「提取仪表固件」会提示暂不支持。TEA / XTEA 转换只处理已有文件。模拟器测试无法验证实际车辆的蓝牙连接、配对和固件写入。
 
-## TFT flash extraction status
+## 构建与测试
 
-The upstream app documents host-to-display IAP BEGIN, WRITE, CRC, and RESET but no verified display-flash read operation. The extraction action therefore reports unsupported and sends no guessed command. TEA/XTEA can decode firmware bytes already obtained elsewhere; it cannot dump TFT flash. No scooter hardware was available for this port's verification, so simulator and protocol tests must not be treated as real-device validation.
+用 Xcode 打开 [NinebotDebug.xcodeproj](NinebotDebug.xcodeproj)，或在 macOS 仓库根目录执行以下命令。若未安装 iPhone 17 模拟器，请替换成已安装的设备名称。
 
-## Firmware handling
+```sh
+xcodebuild -project NinebotDebug.xcodeproj -scheme NinebotDebug \
+  -destination 'platform=iOS Simulator,name=iPhone 17,OS=latest' \
+  -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO test
+python3 -m unittest discover -s Tests -p 'test_*.py' -v
+Scripts/package-unsigned-ipa.sh
+```
 
-`package_firmware.json` lists each firmware's profile, repository path, size, SHA-256, and encryption status. To publish a firmware-only update, add or replace a BIN under `FirmwareAssets/`, update its JSON entry and revision, then push the change; the app refreshes the manifest without requiring a new IPA. The app downloads a selected image only when requested, validates it, and caches verified bytes locally. Choose GitHub or one of the proxy routes (`gh-proxy.com`, `github.tbap.top`, `ghm.078465.xyz`, or `cdn.gh-proxy.org`); `gh-proxy.com` is the default. Profile 2PDA is ambiguous and requires manual selection. Third-party/unverified assets retain explanatory notes in the UI. Verify target board, keep an original recovery image, and maintain stable vehicle power during firmware writes.
+本地打包产物位于 `dist/NinebotDebug-iOS-unsigned.ipa`，不包含固件 BIN。推送分支会触发[构建和测试](.github/workflows/ios-build.yml)。发布时同步更新 `Info.plist` 与 [package_firmware.json](package_firmware.json) 的版本和说明，再推送 `ios-v` 加版本号的标签，由[发布流程](.github/workflows/ios-release.yml)生成 IPA 和校验文件。
+
+本项目用 SwiftUI 和 CoreBluetooth 移植自 [EVWD1337/NinebotDebug](https://github.com/EVWD1337/NinebotDebug)，车型与固件初始基线为 `d5161aa`。[同步任务](.github/workflows/sync-upstream-releases.yml)每六小时检查一次上游发布。详见[许可证](LICENSE)和[第三方声明](THIRD_PARTY_NOTICES.md)。

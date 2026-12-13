@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
-  "revision": "2026-12-14.1",
+  "revision": "2026-12-14.2",
   "appUpdate": {
-    "iosVersionCode": 80,
-    "iosVersionName": "2.8.8",
+    "iosVersionCode": 81,
+    "iosVersionName": "2.8.9",
     "iosMinSupportedVersionCode": 0,
-    "iosReleaseNotes": "固件列表可独立于 IPA 更新；新增 TFT 2.5.15 原厂原版与原厂优化固件。",
-    "iosDownloadURL": "https://github.com/Boos4721/NinebotDebug-iOS/releases/tag/ios-v2.8.8"
+    "iosReleaseNotes": "修复临时配对时连续收到蓝牙回包可能引起的闪退，避免重复点击发起多次配对。新增 IPA 直链和备用下载入口。",
+    "iosDownloadURL": "https://github.com/Boos4721/NinebotDebug-iOS/releases/download/ios-v2.8.9/NinebotDebug-iOS-unsigned.ipa"
   },
   "firmware": [
     {

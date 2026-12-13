@@ -410,9 +410,22 @@ final class NinebotCoreTests: XCTestCase {
             XCTAssertEqual(firmware.downloadURL.lastPathComponent, firmware.fileName)
         }
         XCTAssertEqual(FirmwareAssetCatalog.releasePageURL.absoluteString,
-                       "https://github.com/Boos4721/NinebotDebug-iOS/releases/tag/ios-v2.8.8")
+                       "https://github.com/Boos4721/NinebotDebug-iOS/releases/latest")
         XCTAssertEqual(FirmwareAssetCatalog.item(named: "tft_2.5.15_firmware.bin")?.sha256,
                        "e4fe099ca788b1b90da9910602695ac3bbfdcb0723e3e00ea5c1bb0b50cc4be2")
+    }
+
+    func testIPAReleaseMetadataAndDownloadRoutes() throws {
+        let update = try XCTUnwrap(FirmwareAssetCatalog.bundled.configuration.iosUpdate)
+        let version = try XCTUnwrap(FirmwareAssetCatalog.appBundle.infoDictionary?["CFBundleShortVersionString"] as? String)
+        XCTAssertEqual(update.versionName, version)
+        XCTAssertEqual(update.versionCode, RemoteUpdateInfo.currentVersionCode)
+        let releases = "https://github.com/Boos4721/NinebotDebug-iOS/releases"
+        let file = "NinebotDebug-iOS-unsigned.ipa"
+        XCTAssertEqual(update.downloadURL?.absoluteString, "\(releases)/download/ios-v\(version)/\(file)")
+        XCTAssertEqual(FirmwareAssetCatalog.ipaURL.absoluteString, "\(releases)/latest/download/\(file)")
+        XCTAssertEqual(FirmwareDownloadRoute.ghProxyCom.url(for: FirmwareAssetCatalog.ipaURL).absoluteString,
+                       "https://gh-proxy.com/\(releases)/latest/download/\(file)")
     }
 
     func testFirmwareDownloadRoutesAndProxyValidation() throws {

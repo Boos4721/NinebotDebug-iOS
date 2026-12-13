@@ -112,9 +112,9 @@ enum FirmwareAssetCatalog {
     static let repositoryRawURL = URL(string: "https://raw.githubusercontent.com/Boos4721/NinebotDebug-iOS/main/")!
     static let manifestURL = repositoryRawURL.appendingPathComponent("package_firmware.json")
     static let repositoryPageURL = URL(string: "https://github.com/Boos4721/NinebotDebug-iOS/tree/main/FirmwareAssets")!
-    static let releaseTag = "ios-v2.8.8"
-    static let releasePageURL = URL(string: "https://github.com/Boos4721/NinebotDebug-iOS/releases/tag/\(releaseTag)")!
-    static let releaseBaseURL = URL(string: "https://github.com/Boos4721/NinebotDebug-iOS/releases/download/\(releaseTag)")!
+    static let releasePageURL = URL(string: "https://github.com/Boos4721/NinebotDebug-iOS/releases/latest")!
+    static let releaseBaseURL = releasePageURL.appendingPathComponent("download")
+    static let ipaURL = releaseBaseURL.appendingPathComponent("NinebotDebug-iOS-unsigned.ipa")
     static let appBundle = Bundle(for: FirmwareBundleMarker.self)
     static let bundled: FirmwareManifest = {
         guard let url = appBundle.url(forResource: "package_firmware", withExtension: "json"),

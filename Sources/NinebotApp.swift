@@ -575,13 +575,19 @@ struct DashboardView: View {
 
     private var remoteSettingsCard: some View {
         Panel {
-            cardTitle("应用更新", subtitle: "读取上游 iOS 版本信息并缓存", icon: "arrow.down.circle")
+            cardTitle("应用更新", subtitle: "NinebotDebug · iOS 16 及以上", icon: "arrow.down.circle")
             Button { Task { await remote.refresh() } } label: { Label("检查更新", systemImage: "arrow.clockwise") }.buttonStyle(SecondaryButton())
             if let update = remote.configuration.iosUpdate {
                 Text(update.updateAvailable ? "iOS 新版本：\(update.versionName) (\(update.versionCode))" : "当前版本已是最新").font(.caption).foregroundStyle(update.forceUpdate ? .orange : Color.ninebotAccent)
                 if !update.releaseNotes.isEmpty { Text(update.releaseNotes).font(.caption).foregroundStyle(.primary.opacity(0.6)) }
-                if let url = update.downloadURL { Link("打开下载页面", destination: url).font(.caption) }
             } else { Text("未获取到 iOS 更新信息").font(.caption).foregroundStyle(.primary.opacity(0.5)) }
+            HStack {
+                Link(destination: FirmwareAssetCatalog.ipaURL) { Label("下载 IPA", systemImage: "arrow.down.circle") }
+                Link("备用下载", destination: FirmwareDownloadRoute.ghProxyCom.url(for: FirmwareAssetCatalog.ipaURL))
+                Link("发布说明", destination: FirmwareAssetCatalog.releasePageURL)
+            }.buttonStyle(SecondaryButton())
+            Text("IPA 未签名，下载后需自行签名安装。备用线路由 gh-proxy.com 提供。")
+                .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
 
