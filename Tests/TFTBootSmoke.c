@@ -45,20 +45,25 @@ int main(int argc, char *argv[])
             last = seq;
             ++frames;
             assert(w == TFT_LCD_WIDTH && h == TFT_LCD_HEIGHT);
-            unsigned left = 0, right = 0, center = 0, top = 0, bottom = 0;
+            unsigned left = 0, right = 0, center = 0, top = 0, bottom = 0, navigation = 0;
             for (int y = 0; y < h; y += 3) {
                 for (int x = 0; x < w; x += 3) {
                     const uint8_t *p = frame + 4 * (y * w + x);
                     if (p[0] <= 128 && p[1] <= 128 && p[2] <= 128) continue;
                     if (y < 60) ++top;
                     if (y >= 420) ++bottom;
+                    if (y >= 370 && y < 420) ++navigation;
                     if (y >= 120 && y < 340 && x < 220) ++left;
                     if (y >= 120 && y < 340 && x >= 634) ++right;
                     if (y >= 110 && y < 370 && x >= 240 && x < 614) ++center;
                 }
             }
-            dashboard = left > 150 && right > 150 && top > 150 && bottom > 400 && center > 250;
-            fprintf(stderr, "t=%.1fs seq=%llu %dx%d center=%u dashboard=%d\n", (tick + 1) / 10.0, (unsigned long long)seq, w, h, center, dashboard);
+            /* Custom dashboards may pair a sparse left menu with a navigation
+             * strip above the status bar instead of the stock trip counters. */
+            bool left_panel = left > 150 || (left > 60 && navigation > 250);
+            dashboard = left_panel && right > 150 && top > 150 && bottom > 400 && center > 250;
+            fprintf(stderr, "t=%.1fs seq=%llu %dx%d left=%u nav=%u center=%u dashboard=%d\n",
+                    (tick + 1) / 10.0, (unsigned long long)seq, w, h, left, navigation, center, dashboard);
             if (!dashboard) continue;
             FILE *f = fopen(argv[3], "wb");
             assert(f && fwrite(frame, 1, TFT_LCD_BYTES, f) == TFT_LCD_BYTES);
