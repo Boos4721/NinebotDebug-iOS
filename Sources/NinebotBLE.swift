@@ -19,6 +19,7 @@ final class NinebotBLEController: NSObject, ObservableObject {
     @Published private(set) var logs: [String] = []
     @Published private(set) var identitySerial: String?
     @Published private(set) var authenticated = false
+    @Published private(set) var isHandshaking = false
     @Published private(set) var isBusy = false
     @Published private(set) var isScanning = false
     @Published private(set) var extractionSupported = false
@@ -33,7 +34,7 @@ final class NinebotBLEController: NSObject, ObservableObject {
     @Published private(set) var wifiInfo: TFTWifiInfo?
     @Published private(set) var estimatedRemaining: TimeInterval?
 
-    private var central: CBCentralManager!
+    private lazy var central = CBCentralManager(delegate: self, queue: .main)
     private var peripheral: CBPeripheral?
     private var tx: CBCharacteristic?
     private var rx: CBCharacteristic?
@@ -46,10 +47,22 @@ final class NinebotBLEController: NSObject, ObservableObject {
     private var scanUnfiltered = false
     private var authParameter = Data()
     private var serialBytes = Data()
-    private var pending: ((Data) -> Bool, Bool, CheckedContinuation<Data, Error>)?
+    private var sessionDeviceID: UUID?
+    private var writeFrame: ((Data) throws -> Void)?
+    private var handshakeTask: Task<Void, Never>?
+    private var pending: PendingResponse?
     private var writeQueue: [Data] = []
     private var writeTimeout: Task<Void, Never>?
     private var firmwareStartedAt: Date?
+    private let loadPairingKey: (String) -> Data?
+    private let savePairingKey: (Data, String) throws -> Void
+
+    private struct PendingResponse {
+        let matches: (Data) -> Bool
+        let initial: Bool
+        let ignoresInvalidMAC: Bool
+        let continuation: CheckedContinuation<Data, Error>
+    }
 
     private let nordicService = CBUUID(string: "6E400001-B5A3-F393-E0A9-E50E24DCCA9E")
     private let nordicTX = CBUUID(string: "6E400002-B5A3-F393-E0A9-E50E24DCCA9E")
@@ -58,9 +71,15 @@ final class NinebotBLEController: NSObject, ObservableObject {
     private let ninebotTX = CBUUID(string: "6E400002-0000-0000-006E-696E65626F74")
     private let ninebotRX = CBUUID(string: "6E400003-0000-0000-006E-696E65626F74")
 
-    override init() {
+    override convenience init() {
+        self.init(loadPairingKey: PairingKeyStore.load, savePairingKey: PairingKeyStore.save)
+        _ = central
+    }
+
+    init(loadPairingKey: @escaping (String) -> Data?, savePairingKey: @escaping (Data, String) throws -> Void) {
+        self.loadPairingKey = loadPairingKey
+        self.savePairingKey = savePairingKey
         super.init()
-        central = CBCentralManager(delegate: self, queue: .main)
     }
 
     func scan(unfiltered: Bool = false) {
@@ -74,54 +93,82 @@ final class NinebotBLEController: NSObject, ObservableObject {
     func stopScan() { central.stopScan(); isScanning = false }
 
     func connect(_ device: NearbyNinebot) {
-        stopScan(); resetSession()
+        stopScan()
+        guard peripheral !== device.peripheral else { return }
+        if let peripheral { central.cancelPeripheralConnection(peripheral) }
+        resetSession()
         peripheral = device.peripheral; peripheral?.delegate = self; currentDeviceName = device.name
         status = "正在连接 \(device.name)…"
         central.connect(device.peripheral)
     }
 
     func disconnect() {
-        if let peripheral { central.cancelPeripheralConnection(peripheral) }
+        let connectedPeripheral = peripheral
+        peripheral = nil
+        if let connectedPeripheral { central.cancelPeripheralConnection(connectedPeripheral) }
         resetSession(); status = "已断开"
     }
 
     func loginWithSavedKey() {
-        guard savedKeyAvailable, let key = PairingKeyStore.load(for: peripheral?.identifier.uuidString ?? "") else { status = "没有保存的配对密钥，请先配对"; return }
-        Task {
-            do {
-                try establishSession(password: key)
-                let response = try await sendEncrypted(Data([0x5A,0xA5,0x0E,0x3E,0x04,0x5D,0x00]) + serialBytes, timeout: 6)
-                guard response.count >= 7, response[6] == 1 else { throw NinebotError.authenticationFailed }
-                authenticated = true; status = "车辆认证成功"
-            } catch { status = "认证失败：\(error.localizedDescription)" }
+        guard !isHandshaking, !isBusy, pending == nil else { return }
+        guard savedKeyAvailable, let deviceID = sessionDeviceID,
+              let key = loadPairingKey(deviceID.uuidString) else {
+            status = "没有保存的配对密钥，请先配对"
+            return
+        }
+        authenticated = false
+        status = "正在使用保存的密钥认证…"
+        runHandshake(failure: "认证失败") { [self] in
+            try establishSession(password: key)
+            frameCounter = 2
+            try await authenticate(authenticationFrame, timeout: 6)
+            authenticated = true
+            status = "车辆认证成功"
         }
     }
 
     func pairTemporarily() {
-        guard identitySerial != nil, authParameter.count == 16 else { status = "先连接并读取仪表身份"; return }
-        guard identitySerial != nil, serialBytes.count == 14 else { return }
+        guard !isHandshaking, !isBusy, pending == nil else { return }
+        guard identitySerial != nil, let deviceID = sessionDeviceID else {
+            status = "先连接并读取仪表身份"
+            return
+        }
+        authenticated = false
         status = "正在准备临时配对…"
-        Task {
+        runHandshake(failure: "配对失败") { [self] in
             var secret = Data((0..<32).map { _ in UInt8.random(in: 0...255) })
+            defer { secret.resetBytes(in: secret.indices) }
+            let password = Data(secret.prefix(16))
+            let authFrame = authenticationFrame
+            try establishSession(password: password)
+            frameCounter = 2
+            for _ in 0..<3 {
+                try await sendNoWait(authFrame)
+                try await Task.sleep(for: .milliseconds(510))
+            }
+            try Task.checkCancellation()
+            guard var cipher = encryption else { throw NinebotError.invalidFrame }
+            try cipher.establishPairing(deviceName: currentDeviceName, auth: authParameter)
+            encryption = cipher
+            rxBuffer = Data()
+            highestReceived = 0
+            status = "请在 60 秒内按仪表按键确认配对…"
+            let pairRequest = Data([0x5A,0xA5,32,0x3E,0x04,0x5C,0x00]) + secret
+            let reply = try await sendEncrypted(pairRequest, timeout: 60, ignoresInvalidMAC: true) {
+                $0[3] == 0x04 && $0[5] == 0x5C && $0[6] != 0
+            }
+            try Task.checkCancellation()
+            guard reply[6] == 1 else { throw NinebotError.bluetooth("仪表拒绝临时配对") }
+            try establishSession(password: password)
+            try await authenticate(authFrame, timeout: 8)
+            authenticated = true
             do {
-                guard var session = encryption else { throw NinebotError.invalidFrame }
-                try session.establish(password: Data(secret.prefix(16)), auth: authParameter); encryption = session
-                let authFrame = Data([0x5A,0xA5,14,0x3E,0x04,0x5D,0x00]) + serialBytes
-                for _ in 0..<3 { try await sendNoWait(authFrame); try await Task.sleep(nanoseconds: 510_000_000) }
-                guard var cipher = encryption else { throw NinebotError.invalidFrame }
-                try cipher.establishPairing(deviceName: currentDeviceName, auth: authParameter); encryption = cipher
-                frameCounter = 2; highestReceived = 0
-                status = "请在 60 秒内按仪表按键确认配对…"
-                let pairRequest = Data([0x5A,0xA5,32,0x3E,0x04,0x5C,0x00]) + secret
-                let reply = try await sendEncrypted(pairRequest, timeout: 60)
-                guard reply.count >= 7, reply[6] == 1 else { throw NinebotError.authenticationFailed }
-                try establishSession(password: Data(secret.prefix(16)))
-                let authenticatedReply = try await sendEncrypted(authFrame, timeout: 8)
-                guard authenticatedReply.count >= 7, authenticatedReply[6] == 1 else { throw NinebotError.authenticationFailed }
-                try PairingKeyStore.save(Data(secret.prefix(16)), for: peripheral?.identifier.uuidString ?? "")
-                authenticated = true; savedKeyAvailable = true; status = "临时配对和认证成功，密钥已安全保存"
-            } catch { status = "配对失败：\(error.localizedDescription)" }
-            secret.resetBytes(in: 0..<secret.count)
+                try savePairingKey(password, deviceID.uuidString)
+                savedKeyAvailable = true
+                status = "临时配对和认证成功，密钥已安全保存"
+            } catch {
+                status = "临时配对和认证成功，但无法安全保存配对密钥"
+            }
         }
     }
 
@@ -451,10 +498,61 @@ final class NinebotBLEController: NSObject, ObservableObject {
         status = NinebotError.unsupportedReadProtocol.localizedDescription
     }
 
+    func startHandshake(deviceID: UUID, deviceName: String, send: @escaping (Data) throws -> Void) {
+        guard !isHandshaking, sessionDeviceID == nil else { return }
+        status = "读取仪表身份…"
+        runHandshake(failure: "读取身份失败") { [self] in
+            let cipher = try Encryption2(deviceName: deviceName)
+            let request = Data([0x5A,0xA5,0,0x3E,0x04,0x5B,0x00])
+            let wire = try cipher.encryptInitial(request)
+            encryption = cipher
+            writeFrame = send
+            let frame = try await requestResponse(to: wire, timeout: 6, initial: true) {
+                $0.count >= 37 && $0[3] == 0x04 && $0[5] == 0x5B
+            }
+            try Task.checkCancellation()
+            currentDeviceName = deviceName
+            sessionDeviceID = deviceID
+            parseIdentity(frame)
+        }
+    }
+
+    private func runHandshake(failure: String, operation: @escaping @MainActor () async throws -> Void) {
+        isHandshaking = true
+        handshakeTask = Task {
+            defer {
+                if !Task.isCancelled {
+                    handshakeTask = nil
+                    isHandshaking = false
+                }
+            }
+            do {
+                try Task.checkCancellation()
+                try await operation()
+            } catch {
+                if !Task.isCancelled { status = "\(failure)：\(error.localizedDescription)" }
+            }
+        }
+    }
+
+    private var authenticationFrame: Data {
+        Data([0x5A,0xA5,14,0x3E,0x04,0x5D,0x00]) + serialBytes
+    }
+
+    private func authenticate(_ frame: Data, timeout: Double) async throws {
+        let response = try await sendEncrypted(frame, timeout: timeout, ignoresInvalidMAC: true) {
+            $0[3] == 0x04 && $0[5] == 0x5D
+        }
+        try Task.checkCancellation()
+        guard response[6] == 1 else { throw NinebotError.authenticationFailed }
+    }
+
     private func establishSession(password: Data) throws {
         guard var cipher = encryption else { throw NinebotError.invalidFrame }
-        try cipher.establish(password: password, auth: authParameter); encryption = cipher
-        frameCounter = 2; highestReceived = 0
+        try cipher.establish(password: password, auth: authParameter)
+        encryption = cipher
+        rxBuffer = Data()
+        highestReceived = 0
     }
 
     private func sendIAP(command: UInt8, board: UInt8, index: UInt8, data: Data, timeout: Double) async throws -> Data {
@@ -464,37 +562,57 @@ final class NinebotBLEController: NSObject, ObservableObject {
     private func iapFrame(command: UInt8, board: UInt8, index: UInt8, data: Data) -> Data {
         Data([0x5A,0xA5,UInt8(data.count),0x3E,board,command,index]) + data
     }
-    private func sendEncrypted(_ frame: Data, timeout: Double, responseMatches: ((Data) -> Bool)? = nil) async throws -> Data {
-        guard let cipher = encryption else { throw NinebotError.notAuthenticated }
-        let ctr = frameCounter; frameCounter &+= 1
-        let wire = try cipher.encryptFrame(counter: ctr, frame: frame); encryption = cipher
-        return try await withCheckedThrowingContinuation { continuation in
-            guard pending == nil else { continuation.resume(throwing: NinebotError.bluetooth("另一条请求正在等待响应")); return }
-            let isIAP = (7...11).contains(frame[5])
-            pending = ({ response in
-                guard response.count >= 7 else { return false }
-                if let responseMatches { return responseMatches(response) }
-                if isIAP { return response[3] == frame[4] && (7...11).contains(response[5]) }
-                return response[3] == frame[4]
-                    && (response[5] == frame[5] || (frame[5] == 0x70 && response[5] == 0x71))
-                    && response[6] == frame[6]
-            }, false, continuation)
-            enqueue(wire)
-            writeTimeout?.cancel()
-            writeTimeout = Task { try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000)); if pending != nil { failPending(NinebotError.bluetooth("仪表响应超时")) } }
+    private func sendEncrypted(_ frame: Data, timeout: Double, ignoresInvalidMAC: Bool = false,
+                               responseMatches: ((Data) -> Bool)? = nil) async throws -> Data {
+        let wire = try encryptNextFrame(frame)
+        let isIAP = (7...11).contains(frame[5])
+        return try await requestResponse(to: wire, timeout: timeout, ignoresInvalidMAC: ignoresInvalidMAC) { response in
+            if let responseMatches { return responseMatches(response) }
+            if isIAP { return response[3] == frame[4] && (7...11).contains(response[5]) }
+            return response[3] == frame[4]
+                && (response[5] == frame[5] || (frame[5] == 0x70 && response[5] == 0x71))
+                && response[6] == frame[6]
         }
     }
+
+    private func requestResponse(to wire: Data, timeout: Double, initial: Bool = false,
+                                 ignoresInvalidMAC: Bool = false, matches: @escaping (Data) -> Bool) async throws -> Data {
+        try Task.checkCancellation()
+        guard let writeFrame else { throw NinebotError.bluetooth("BLE 写入通道未就绪") }
+        guard pending == nil else { throw NinebotError.bluetooth("另一条请求正在等待响应") }
+        return try await withCheckedThrowingContinuation { continuation in
+            pending = PendingResponse(matches: matches, initial: initial, ignoresInvalidMAC: ignoresInvalidMAC,
+                                      continuation: continuation)
+            writeTimeout = Task {
+                do { try await Task.sleep(for: .seconds(timeout)) }
+                catch { return }
+                guard !Task.isCancelled else { return }
+                failPending(NinebotError.bluetooth(initial ? "读取身份超时" : "仪表响应超时"))
+            }
+            do { try writeFrame(wire) }
+            catch { failPending(error) }
+        }
+    }
+
     private func sendNoWait(_ frame: Data) async throws {
+        try Task.checkCancellation()
+        guard let writeFrame else { throw NinebotError.bluetooth("BLE 写入通道未就绪") }
+        try writeFrame(encryptNextFrame(frame))
+    }
+
+    private func encryptNextFrame(_ frame: Data) throws -> Data {
         guard let cipher = encryption else { throw NinebotError.notAuthenticated }
         let ctr = frameCounter; frameCounter &+= 1
-        let wire = try cipher.encryptFrame(counter: ctr, frame: frame); encryption = cipher
-        enqueue(wire)
+        return try cipher.encryptFrame(counter: ctr, frame: frame)
     }
-    private func enqueue(_ data: Data) {
-        guard let peripheral, let tx else { status = "BLE 写入通道未就绪"; return }
+
+    private func enqueue(_ data: Data) throws {
+        guard let peripheral, peripheral.state == .connected, let tx else {
+            throw NinebotError.bluetooth("BLE 写入通道未就绪")
+        }
         let type: CBCharacteristicWriteType = tx.properties.contains(.writeWithoutResponse) ? .withoutResponse : .withResponse
         let maximum = peripheral.maximumWriteValueLength(for: type)
-        guard maximum > 0 else { status = "BLE 写入通道不可用"; return }
+        guard maximum > 0 else { throw NinebotError.bluetooth("BLE 写入通道不可用") }
         var offset = 0
         while offset < data.count {
             let end = min(offset + maximum, data.count)
@@ -519,27 +637,37 @@ final class NinebotBLEController: NSObject, ObservableObject {
         if !writeQueue.isEmpty { writeQueue.removeFirst() }
         pumpWrites()
     }
-    private func handle(_ chunk: Data) {
+    func receiveNotification(_ chunk: Data) {
         rxBuffer.append(chunk)
-        while rxBuffer.count >= 3 {
-            guard let start = rxBuffer.range(of: Data([0x5A,0xA5]))?.lowerBound else { rxBuffer.removeAll(); return }
-            if start > rxBuffer.startIndex { rxBuffer.removeSubrange(..<start) }
+        while rxBuffer.count >= 2 {
+            guard let start = rxBuffer.range(of: Data([0x5A,0xA5]))?.lowerBound else {
+                rxBuffer = rxBuffer.last == 0x5A ? Data([0x5A]) : Data()
+                return
+            }
+            if start > rxBuffer.startIndex { rxBuffer.removeFirst(start - rxBuffer.startIndex) }
             guard rxBuffer.count >= 3 else { return }
-            let length = Int(rxBuffer[2]) + 13
+            // Data retains its indices when bytes are removed from the front.
+            let length = Int(rxBuffer[rxBuffer.startIndex + 2]) + 13
             guard rxBuffer.count >= length else { return }
-            let wire = Data(rxBuffer.prefix(length)); rxBuffer.removeFirst(length)
-            guard let pending else { continue }
+            let wire = Data(rxBuffer.prefix(length))
+            rxBuffer.removeFirst(length)
+            if rxBuffer.isEmpty { rxBuffer = Data() }
+            guard let pending, let encryption else { continue }
             do {
                 let plain: Data
-                if pending.1 { plain = try encryption?.decryptInitial(wire) ?? Data() }
-                else {
-                    guard let decoded = try encryption?.decryptFrame(wire), decoded.valid else { throw NinebotError.authenticationFailed }
+                if pending.initial {
+                    plain = try encryption.decryptInitial(wire)
+                } else {
+                    let decoded = try encryption.decryptFrame(wire)
+                    guard decoded.valid else {
+                        if pending.ignoresInvalidMAC { continue }
+                        throw NinebotError.authenticationFailed
+                    }
                     if decoded.counter <= highestReceived { continue }
                     highestReceived = decoded.counter; frameCounter = max(frameCounter, decoded.counter &+ 1); plain = decoded.plain
                 }
-                if plain.count >= 7, Int(plain[2]) + 7 == plain.count, pending.0(plain) {
-                    writeTimeout?.cancel(); self.pending = nil; pending.2.resume(returning: plain)
-                    if plain.count >= 37, plain[3] == 0x04, plain[5] == 0x5B { parseIdentity(plain) }
+                if plain.count >= 7, Int(plain[2]) + 7 == plain.count, pending.matches(plain) {
+                    completePending(with: .success(plain))
                 }
             } catch { failPending(error) }
         }
@@ -549,15 +677,27 @@ final class NinebotBLEController: NSObject, ObservableObject {
         savedKeyAvailable = frame[6] != 0; authParameter = Data(frame[7..<23]); serialBytes = Data(frame[23..<37])
         let serial = String(data: serialBytes, encoding: .ascii)?.trimmingCharacters(in: .controlCharacters).uppercased() ?? ""
         identitySerial = serial
-        PairingKeyStore.storeAvailability(savedKeyAvailable, for: peripheral?.identifier.uuidString ?? "")
         status = "已识别：\(NinebotModelCatalog.displayName(serial) ?? "未知型号") · \(serial)"
         logs.insert("Encryption2 身份读取成功；已保存密钥：\(savedKeyAvailable)", at: 0)
     }
     private func failPending(_ error: Error) {
-        guard let p = pending else { return }; pending = nil; writeTimeout?.cancel(); p.2.resume(throwing: error)
+        completePending(with: .failure(error))
+    }
+    private func completePending(with result: Result<Data, Error>) {
+        guard let pending else { return }
+        self.pending = nil
+        writeTimeout?.cancel()
+        writeTimeout = nil
+        pending.continuation.resume(with: result)
     }
     private func resetSession() {
+        handshakeTask?.cancel()
+        handshakeTask = nil
+        isHandshaking = false
         failPending(NinebotError.bluetooth("BLE 连接已关闭"))
+        sessionDeviceID = nil
+        writeFrame = nil
+        savedKeyAvailable = false
         authenticated = false; identitySerial = nil; encryption = nil; authParameter = Data(); serialBytes = Data(); rxBuffer = Data(); tx = nil; rx = nil; writeQueue = []; estimatedRemaining = nil; firmwareStartedAt = nil; wifiInfo = nil; powerSample = nil; powerPeakSample = nil; throttleSettings = nil; throttleInputs = nil; displayCapEnabled = nil; mz3SpeedUnlocked = nil; pBreathColor = nil
     }
     private func log(_ text: String) { logs.insert(text, at: 0); if logs.count > 150 { logs.removeLast() } }
@@ -589,43 +729,63 @@ extension NinebotBLEController: @preconcurrency CBCentralManagerDelegate {
         devices.sort { $0.rssi > $1.rssi }
     }
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        guard self.peripheral === peripheral else { return }
         status = "已连接，正在发现 Ninebot 服务…"
-        do { encryption = try Encryption2(deviceName: currentDeviceName.isEmpty ? (peripheral.name ?? peripheral.identifier.uuidString) : currentDeviceName) }
-        catch { status = "Encryption2 初始化失败：\(error.localizedDescription)"; return }
         peripheral.discoverServices([nordicService, ninebotService])
     }
-    func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) { status = "连接失败：\(error?.localizedDescription ?? "未知错误")" }
-    func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) { resetSession(); status = "仪表已断开" }
+    func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
+        guard self.peripheral === peripheral else { return }
+        self.peripheral = nil
+        resetSession()
+        status = "连接失败：\(error?.localizedDescription ?? "未知错误")"
+    }
+    func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
+        guard self.peripheral === peripheral else { return }
+        self.peripheral = nil
+        resetSession()
+        status = "仪表已断开"
+    }
 }
 
 extension NinebotBLEController: @preconcurrency CBPeripheralDelegate {
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
+        guard self.peripheral === peripheral else { return }
         guard error == nil, let services = peripheral.services else { status = "服务发现失败"; return }
         guard let service = services.first(where: { $0.uuid == nordicService }) ?? services.first(where: { $0.uuid == ninebotService }) else { status = "没有找到 Ninebot BLE 服务"; log("GATT services: \(services.map(\.uuid.uuidString))"); return }
         peripheral.discoverCharacteristics(nil, for: service)
     }
     func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
+        guard self.peripheral === peripheral else { return }
+        guard error == nil else { status = "Ninebot 特征发现失败"; return }
         let txId = service.uuid == nordicService ? nordicTX : ninebotTX; let rxId = service.uuid == nordicService ? nordicRX : ninebotRX
         tx = service.characteristics?.first(where: { $0.uuid == txId }); rx = service.characteristics?.first(where: { $0.uuid == rxId })
+        guard tx != nil else { status = "Ninebot 写入特征缺失"; return }
         guard let rx else { status = "Ninebot 通知特征缺失"; return }
         peripheral.setNotifyValue(true, for: rx)
     }
     func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
-        guard error == nil else { status = "开启 BLE 通知失败"; return }
-        status = "读取仪表身份…"
-        let request = Data([0x5A,0xA5,0,0x3E,0x04,0x5B,0x00])
-        do {
-            let wire = try encryption?.encryptInitial(request) ?? Data()
-            Task { do { _ = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Data, Error>) in
-                self.pending = ({ $0.count >= 37 && $0[3] == 0x04 && $0[5] == 0x5B }, true, continuation)
-                self.enqueue(wire)
-                self.writeTimeout = Task { try? await Task.sleep(nanoseconds: 6_000_000_000); if self.pending != nil { self.failPending(NinebotError.bluetooth("读取身份超时")) } }
-            } } catch { self.status = "读取身份失败：\(error.localizedDescription)" } }
-        } catch { status = "Encryption2 初始握手失败：\(error.localizedDescription)" }
+        guard self.peripheral === peripheral, characteristic === rx else { return }
+        guard error == nil, characteristic.isNotifying else { status = "开启 BLE 通知失败"; return }
+        let deviceName = currentDeviceName.isEmpty ? (peripheral.name ?? peripheral.identifier.uuidString) : currentDeviceName
+        startHandshake(deviceID: peripheral.identifier, deviceName: deviceName) { [weak self] wire in
+            guard let self else { throw NinebotError.bluetooth("BLE 连接已关闭") }
+            try self.enqueue(wire)
+        }
     }
-    func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) { if let data = characteristic.value { handle(data) } }
-    func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) { if let error { log("BLE write: \(error.localizedDescription)"); failPending(error) }; nextWrite() }
-    func peripheralIsReady(toSendWriteWithoutResponse peripheral: CBPeripheral) { pumpWrites() }
+    func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
+        guard self.peripheral === peripheral, characteristic === rx else { return }
+        if let error { failPending(error) }
+        else if let data = characteristic.value { receiveNotification(data) }
+    }
+    func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
+        guard self.peripheral === peripheral, characteristic === tx else { return }
+        if let error { log("BLE write: \(error.localizedDescription)"); failPending(error) }
+        nextWrite()
+    }
+    func peripheralIsReady(toSendWriteWithoutResponse peripheral: CBPeripheral) {
+        guard self.peripheral === peripheral else { return }
+        pumpWrites()
+    }
 }
 
 enum PairingKeyStore {
@@ -640,5 +800,4 @@ enum PairingKeyStore {
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: id, kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
         var result: CFTypeRef?; guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess else { return nil }; return result as? Data
     }
-    static func storeAvailability(_ available: Bool, for id: String) { UserDefaults.standard.set(available, forKey: service + id) }
 }

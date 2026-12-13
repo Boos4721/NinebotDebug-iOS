@@ -3,6 +3,235 @@ import UniformTypeIdentifiers
 import UIKit
 @testable import NinebotDebug
 
+@MainActor
+final class NinebotPairingTests: XCTestCase {
+    func testTemporaryPairingCompletesWithFragmentedAndCombinedNotifications() async throws {
+        let dashboard = try PairingDashboard()
+        defer { dashboard.controller.disconnect() }
+        try await dashboard.identify()
+        let pairing = try await dashboard.startPairing(tapTwice: true)
+
+        let waiting = try dashboard.pairingResponse(result: 0, counter: 6)
+        var invalid = try dashboard.pairingResponse(result: 1, counter: 7)
+        invalid[7] ^= 1
+        dashboard.controller.receiveNotification(waiting + invalid + waiting)
+        XCTAssertTrue(dashboard.controller.isHandshaking)
+        XCTAssertFalse(dashboard.controller.authenticated)
+        XCTAssertTrue(dashboard.saved.isEmpty)
+
+        let confirmed = try dashboard.pairingResponse(result: 1, counter: 7)
+        dashboard.controller.receiveNotification(Data([0xFF, 0x00]) + confirmed.prefix(1))
+        dashboard.controller.receiveNotification(confirmed.dropFirst())
+        try await dashboard.waitForWrites(6)
+        try dashboard.verifyAuthenticationRequest(using: pairing.session, counter: 8)
+        XCTAssertTrue(dashboard.saved.isEmpty)
+
+        let accepted = try pairing.session.encryptFrame(counter: 9, frame: dashboard.reply(command: 0x5D, result: 1))
+        dashboard.controller.receiveNotification(confirmed + accepted)
+        try await dashboard.waitForCompletion()
+
+        XCTAssertTrue(dashboard.controller.authenticated)
+        XCTAssertEqual(dashboard.saved, [PairingDashboard.SavedKey(password: pairing.password, device: dashboard.id.uuidString)])
+        XCTAssertTrue(dashboard.controller.status.contains("配对和认证成功"))
+    }
+
+    func testTemporaryPairingRejectionAllowsRetry() async throws {
+        let dashboard = try PairingDashboard()
+        defer { dashboard.controller.disconnect() }
+        try await dashboard.identify()
+        _ = try await dashboard.startPairing()
+        dashboard.controller.receiveNotification(try dashboard.pairingResponse(result: 2, counter: 6))
+        try await dashboard.waitForCompletion()
+
+        XCTAssertFalse(dashboard.controller.authenticated)
+        XCTAssertTrue(dashboard.saved.isEmpty)
+        XCTAssertEqual(dashboard.writes.count, 5)
+        XCTAssertTrue(dashboard.controller.status.contains("拒绝临时配对"))
+        dashboard.controller.pairTemporarily()
+        XCTAssertTrue(dashboard.controller.isHandshaking)
+    }
+
+    func testAuthenticationRejectionDoesNotSaveTemporaryKey() async throws {
+        let dashboard = try PairingDashboard()
+        defer { dashboard.controller.disconnect() }
+        try await dashboard.identify()
+        let pairing = try await dashboard.startPairing()
+        dashboard.controller.receiveNotification(try dashboard.pairingResponse(result: 1, counter: 6))
+        try await dashboard.waitForWrites(6)
+        try dashboard.verifyAuthenticationRequest(using: pairing.session, counter: 7)
+        dashboard.controller.receiveNotification(try pairing.session.encryptFrame(counter: 8, frame: dashboard.reply(command: 0x5D, result: 0)))
+        try await dashboard.waitForCompletion()
+
+        XCTAssertFalse(dashboard.controller.authenticated)
+        XCTAssertTrue(dashboard.saved.isEmpty)
+        XCTAssertTrue(dashboard.controller.status.contains("认证失败"))
+    }
+
+    func testDisconnectWhileWaitingForPairingKeepsNextConnectionUsable() async throws {
+        let dashboard = try PairingDashboard()
+        defer { dashboard.controller.disconnect() }
+        try await dashboard.identify()
+        _ = try await dashboard.startPairing()
+        dashboard.controller.disconnect()
+        XCTAssertFalse(dashboard.controller.isHandshaking)
+        XCTAssertNil(dashboard.controller.identitySerial)
+        XCTAssertEqual(dashboard.controller.status, "已断开")
+
+        try await dashboard.identify()
+        XCTAssertFalse(dashboard.controller.authenticated)
+        XCTAssertTrue(dashboard.saved.isEmpty)
+    }
+
+    func testKeyStoreFailureKeepsAuthenticatedSessionUsable() async throws {
+        let dashboard = try PairingDashboard(keyStoreAvailable: false)
+        defer { dashboard.controller.disconnect() }
+        try await dashboard.identify()
+        let pairing = try await dashboard.startPairing()
+        dashboard.controller.receiveNotification(try dashboard.pairingResponse(result: 1, counter: 6))
+        try await dashboard.waitForWrites(6)
+        dashboard.controller.receiveNotification(try pairing.session.encryptFrame(counter: 8, frame: dashboard.reply(command: 0x5D, result: 1)))
+        try await dashboard.waitForCompletion()
+
+        XCTAssertTrue(dashboard.controller.authenticated)
+        XCTAssertTrue(dashboard.saved.isEmpty)
+        XCTAssertTrue(dashboard.controller.status.contains("无法安全保存"))
+    }
+
+    func testSavedKeyAuthenticatesWithResultByteSet() async throws {
+        let password = Data(repeating: 0xCA, count: 16)
+        let dashboard = try PairingDashboard(storedKey: password)
+        defer { dashboard.controller.disconnect() }
+        try await dashboard.identify()
+        dashboard.controller.loginWithSavedKey()
+        try await dashboard.waitForWrites(2)
+        let session = try dashboard.session(for: password)
+        try dashboard.verifyAuthenticationRequest(using: session, counter: 2)
+        dashboard.controller.receiveNotification(try session.encryptFrame(counter: 3, frame: dashboard.reply(command: 0x5D, result: 1)))
+        try await dashboard.waitForCompletion()
+
+        XCTAssertTrue(dashboard.controller.authenticated)
+        XCTAssertTrue(dashboard.saved.isEmpty)
+        XCTAssertEqual(dashboard.controller.status, "车辆认证成功")
+    }
+}
+
+@MainActor
+private final class PairingDashboard {
+    struct SavedKey: Equatable {
+        let password: Data
+        let device: String
+    }
+
+    let id = UUID()
+    let name = "4LDA1234567890"
+    private let auth = Data(0..<16)
+    private let initialCipher: Encryption2
+    private var pairingCipher: Encryption2
+    private let keyStoreAvailable: Bool
+    private let storedKey: Data?
+    private(set) var writes: [Data] = []
+    private(set) var saved: [SavedKey] = []
+    lazy var controller = NinebotBLEController(loadPairingKey: { [unowned self] device in
+        device == id.uuidString ? storedKey : nil
+    }) { [unowned self] password, device in
+        guard keyStoreAvailable else { throw NinebotError.bluetooth("无法安全保存配对密钥") }
+        saved.append(SavedKey(password: password, device: device))
+    }
+
+    init(keyStoreAvailable: Bool = true, storedKey: Data? = nil) throws {
+        self.keyStoreAvailable = keyStoreAvailable
+        self.storedKey = storedKey
+        initialCipher = try Encryption2(deviceName: name)
+        pairingCipher = initialCipher
+        try pairingCipher.establishPairing(deviceName: name, auth: auth)
+    }
+
+    func identify() async throws {
+        let nextWrite = writes.count + 1
+        controller.startHandshake(deviceID: id, deviceName: name) { [unowned self] in writes.append($0) }
+        try await waitForWrites(nextWrite)
+        // Generated with the upstream Android NinebotEncryption2 at 037ce5db.
+        XCTAssertEqual(writes.last, Data([0x5A, 0xA5, 0x00, 0xC8, 0xB5, 0x4B, 0xEF, 0x00, 0x00, 0x62, 0xFF, 0x00, 0x00]))
+        let identity = reply(command: 0x5B, result: storedKey == nil ? 0 : 1, payload: auth + Data(name.utf8))
+        let wire = try initialCipher.encryptInitial(identity)
+        controller.receiveNotification(Data([0x00, 0x10]) + wire.prefix(2))
+        controller.receiveNotification(wire.dropFirst(2).prefix(7))
+        controller.receiveNotification(wire.dropFirst(9))
+        try await waitForCompletion()
+        XCTAssertEqual(controller.identitySerial, name)
+    }
+
+    func startPairing(tapTwice: Bool = false) async throws -> (password: Data, session: Encryption2) {
+        let start = writes.count
+        controller.pairTemporarily()
+        if tapTwice { controller.pairTemporarily() }
+        try await waitForWrites(start + 4)
+        let request = try pairingCipher.decryptFrame(writes[start + 3])
+        XCTAssertTrue(request.valid)
+        XCTAssertEqual(request.counter, 5)
+        XCTAssertEqual(request.plain.prefix(7), Data([0x5A, 0xA5, 32, 0x3E, 0x04, 0x5C, 0]))
+        XCTAssertEqual(request.plain.count, 39)
+
+        let password = Data(request.plain.dropFirst(7).prefix(16))
+        let session = try session(for: password)
+        for (index, wire) in writes[start..<start + 3].enumerated() {
+            try verifyAuthenticationRequest(wire, using: session, counter: UInt16(2 + index))
+        }
+        return (password, session)
+    }
+
+    func session(for password: Data) throws -> Encryption2 {
+        var cipher = initialCipher
+        try cipher.establish(password: password, auth: auth)
+        return cipher
+    }
+
+    func verifyAuthenticationRequest(using cipher: Encryption2, counter: UInt16) throws {
+        try verifyAuthenticationRequest(XCTUnwrap(writes.last), using: cipher, counter: counter)
+    }
+
+    private func verifyAuthenticationRequest(_ wire: Data, using cipher: Encryption2, counter: UInt16) throws {
+        let request = try cipher.decryptFrame(wire)
+        XCTAssertTrue(request.valid)
+        XCTAssertEqual(request.counter, counter)
+        XCTAssertEqual(request.plain, Data([0x5A, 0xA5, 14, 0x3E, 0x04, 0x5D, 0]) + Data(name.utf8))
+    }
+
+    func pairingResponse(result: UInt8, counter: UInt16) throws -> Data {
+        let wire = try pairingCipher.encryptFrame(counter: counter, frame: reply(command: 0x5C, result: result))
+        // Check the simulated dashboard's packet against independent Android vectors.
+        switch (result, counter) {
+        case (0, 6):
+            XCTAssertEqual(wire, Data([0x5A, 0xA5, 0x00, 0x4B, 0xB0, 0xFB, 0x66, 0xAC, 0x99, 0xFE, 0x51, 0x00, 0x06]))
+        case (1, 7):
+            XCTAssertEqual(wire, Data([0x5A, 0xA5, 0x00, 0x9C, 0xFB, 0x2F, 0xD6, 0xFB, 0xA1, 0x65, 0xF7, 0x00, 0x07]))
+        default:
+            break
+        }
+        return wire
+    }
+
+    func reply(command: UInt8, result: UInt8, payload: Data = Data()) -> Data {
+        Data([0x5A, 0xA5, UInt8(payload.count), 0x04, 0x3E, command, result]) + payload
+    }
+
+    func waitForWrites(_ count: Int) async throws {
+        try await wait("等待第 \(count) 条 BLE 写入") { writes.count >= count }
+    }
+
+    func waitForCompletion() async throws {
+        try await wait("等待蓝牙握手结束") { !controller.isHandshaking }
+    }
+
+    private func wait(_ description: String, until predicate: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !predicate() {
+            guard ContinuousClock.now < deadline else { throw NinebotError.bluetooth("\(description)超时") }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+    }
+}
+
 final class NinebotCoreTests: XCTestCase {
     func testFirmwareFileReaderImportsBINAndUppercaseExtension() throws {
         try withImportDirectory { directory in

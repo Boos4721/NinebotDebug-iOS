@@ -288,8 +288,8 @@ struct DashboardView: View {
                 }
             }
             HStack {
-                Button { ble.loginWithSavedKey() } label: { Label("使用保存密钥认证", systemImage: "key.fill") }.buttonStyle(SecondaryButton()).disabled(ble.identitySerial == nil)
-                Button { ble.pairTemporarily() } label: { Label("临时配对", systemImage: "link") }.buttonStyle(SecondaryButton()).disabled(ble.identitySerial == nil)
+                Button { ble.loginWithSavedKey() } label: { Label("使用保存密钥认证", systemImage: "key.fill") }.buttonStyle(SecondaryButton()).disabled(ble.identitySerial == nil || ble.isHandshaking || ble.isBusy)
+                Button { ble.pairTemporarily() } label: { Label("临时配对", systemImage: "link") }.buttonStyle(SecondaryButton()).disabled(ble.identitySerial == nil || ble.isHandshaking || ble.isBusy)
                 Button { ble.disconnect() } label: { Image(systemName: "xmark.circle") }.buttonStyle(SecondaryButton())
             }
         }
