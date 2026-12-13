@@ -1,0 +1,39 @@
+name: iOS Release
+
+on:
+  push:
+    tags:
+      - 'ios-v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build unsigned iOS IPA
+        run: Scripts/package-unsigned-ipa.sh "$RUNNER_TEMP/NinebotDebug-iOS-unsigned.ipa"
+      - name: Create SHA-256 checksum
+        run: |
+          IPA_PATH="$RUNNER_TEMP/NinebotDebug-iOS-unsigned.ipa"
+          CHECKSUM_PATH="$RUNNER_TEMP/NinebotDebug-iOS-unsigned.ipa.sha256"
+          shasum -a 256 "$IPA_PATH" | awk '{print $1 "  NinebotDebug-iOS-unsigned.ipa"}' > "$CHECKSUM_PATH"
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          NOTES_PATH="$RUNNER_TEMP/release-notes.md"
+          cat > "$NOTES_PATH" <<'NOTES'
+          SwiftUI and CoreBluetooth port of NinebotDebug for iOS 16 and later.
+
+          The attached IPA is unsigned. Import it into AltStore or SideStore and sign it with your Apple account before installing.
+
+          BLE, Wi-Fi OTA, and firmware behavior have not been verified on scooter hardware. TFT flash extraction remains unsupported.
+          NOTES
+          gh release create "$GITHUB_REF_NAME" \
+            "$RUNNER_TEMP/NinebotDebug-iOS-unsigned.ipa" \
+            "$RUNNER_TEMP/NinebotDebug-iOS-unsigned.ipa.sha256" \
+            --title "NinebotDebug iOS ${GITHUB_REF_NAME#ios-v}" \
+            --notes-file "$NOTES_PATH"

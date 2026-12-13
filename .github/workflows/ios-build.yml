@@ -2,6 +2,8 @@ name: iOS Build
 
 on:
   push:
+    branches:
+      - '**'
   pull_request:
   workflow_dispatch:
 
@@ -13,7 +15,7 @@ jobs:
       - name: Build iOS simulator app
         run: xcodebuild -project NinebotDebug.xcodeproj -scheme NinebotDebug -sdk iphonesimulator -configuration Debug -derivedDataPath "$RUNNER_TEMP/NinebotDerivedData" CODE_SIGNING_ALLOWED=NO build
       - name: Run unit tests
-        run: xcodebuild -project NinebotDebug.xcodeproj -scheme NinebotDebug -destination 'platform=iOS Simulator,name=iPhone 17,OS=latest' -derivedDataPath "$RUNNER_TEMP/NinebotDerivedData" CODE_SIGNING_ALLOWED=NO test
+        run: xcodebuild -project NinebotDebug.xcodeproj -scheme NinebotDebug -destination 'platform=iOS Simulator,name=iPhone 17,OS=latest' -derivedDataPath "$RUNNER_TEMP/NinebotDerivedData" -parallel-testing-enabled NO -enableCodeCoverage NO CODE_SIGNING_ALLOWED=NO test
       - name: Upload simulator app
         uses: actions/upload-artifact@v4
         with:

@@ -22,6 +22,16 @@ final class NinebotBLEController: NSObject, ObservableObject {
     @Published private(set) var isBusy = false
     @Published private(set) var isScanning = false
     @Published private(set) var extractionSupported = false
+    @Published private(set) var powerSample: PowerDiagnosticSample?
+    @Published private(set) var powerPeakSample: PowerPeakSnapshot?
+    @Published private(set) var throttleSettings: ThrottleSettings?
+    @Published private(set) var throttleInputs: ThrottleInputs?
+    @Published private(set) var lightingStates = [LightingProtocol.State.defaults(0), .defaults(1)]
+    @Published private(set) var pBreathColor: RGBColorValue?
+    @Published private(set) var displayCapEnabled: Bool?
+    @Published private(set) var mz3SpeedUnlocked: Bool?
+    @Published private(set) var wifiInfo: TFTWifiInfo?
+    @Published private(set) var estimatedRemaining: TimeInterval?
 
     private var central: CBCentralManager!
     private var peripheral: CBPeripheral?
@@ -39,6 +49,7 @@ final class NinebotBLEController: NSObject, ObservableObject {
     private var pending: ((Data) -> Bool, Bool, CheckedContinuation<Data, Error>)?
     private var writeQueue: [Data] = []
     private var writeTimeout: Task<Void, Never>?
+    private var firmwareStartedAt: Date?
 
     private let nordicService = CBUUID(string: "6E400001-B5A3-F393-E0A9-E50E24DCCA9E")
     private let nordicTX = CBUUID(string: "6E400002-B5A3-F393-E0A9-E50E24DCCA9E")
@@ -88,7 +99,7 @@ final class NinebotBLEController: NSObject, ObservableObject {
 
     func pairTemporarily() {
         guard identitySerial != nil, authParameter.count == 16 else { status = "先连接并读取仪表身份"; return }
-        guard let serial = identitySerial, serialBytes.count == 14 else { return }
+        guard identitySerial != nil, serialBytes.count == 14 else { return }
         status = "正在准备临时配对…"
         Task {
             var secret = Data((0..<32).map { _ in UInt8.random(in: 0...255) })
@@ -127,6 +138,217 @@ final class NinebotBLEController: NSObject, ObservableObject {
         }
     }
 
+    func readPowerDiagnostic() {
+        guard authenticated, !isBusy else { return }
+        Task {
+            do {
+                let frame = try await sendEncrypted(PowerDiagnosticProtocol.request, timeout: 3) {
+                    PowerDiagnosticProtocol.parse($0) != nil
+                }
+                guard let sample = PowerDiagnosticProtocol.parse(frame) else { throw NinebotError.invalidFrame }
+                powerSample = sample
+                status = "功率诊断已更新 · 计数器 \(sample.tick)"
+            } catch { status = "功率读取失败：\(error.localizedDescription)" }
+        }
+    }
+
+    func readPowerPeak() {
+        exchangePowerPeak(with: nil, clear: false)
+    }
+
+    func setPowerPeak(_ settings: PowerPeakSettings) {
+        exchangePowerPeak(with: settings, clear: false)
+    }
+
+    func clearPowerPeak() {
+        exchangePowerPeak(with: nil, clear: true)
+    }
+
+    private func exchangePowerPeak(with settings: PowerPeakSettings?, clear: Bool) {
+        guard authenticated, !isBusy else { return }
+        Task {
+            do {
+                let request = clear ? PowerPeakProtocol.clearRequest : settings.map(PowerPeakProtocol.setRequest) ?? PowerPeakProtocol.readRequest
+                let reply = try await sendEncrypted(request, timeout: 5) { PowerPeakProtocol.parse($0) != nil }
+                guard let sample = PowerPeakProtocol.parse(reply) else { throw NinebotError.invalidFrame }
+                if let settings, sample.settings != settings { throw NinebotError.firmware("F5 功率峰值设置回执不一致") }
+                if clear && (sample.flags != 0 || sample.raw != 0 || sample.peak != 0 || sample.tick != 0) {
+                    throw NinebotError.firmware("F5 峰值清除回执未确认清空")
+                }
+                powerPeakSample = sample
+                status = clear ? "功率峰值已清除" : "功率峰值状态已更新"
+            } catch { status = "功率峰值操作失败：\(error.localizedDescription)" }
+        }
+    }
+
+    func readThrottleDiagnostics() {
+        guard authenticated, !isBusy else { return }
+        Task {
+            do {
+                let settingsFrame = try await sendEncrypted(ThrottleLightingProtocol.readSettingsRequest, timeout: 5) { ThrottleLightingProtocol.parseSettings($0) != nil }
+                guard let settings = ThrottleLightingProtocol.parseSettings(settingsFrame) else { throw NinebotError.invalidFrame }
+                let inputsFrame = try await sendEncrypted(ThrottleLightingProtocol.readInputsRequest, timeout: 5) { ThrottleLightingProtocol.parseInputs($0) != nil }
+                guard let inputs = ThrottleLightingProtocol.parseInputs(inputsFrame) else { throw NinebotError.invalidFrame }
+                throttleSettings = settings; throttleInputs = inputs
+                status = "油门灯效设置与原始通道已读取"
+            } catch { status = "油门诊断读取失败：\(error.localizedDescription)" }
+        }
+    }
+
+    func setThrottleSettings(_ settings: ThrottleSettings) {
+        guard authenticated, !isBusy else { return }
+        Task {
+            do {
+                let reply = try await sendEncrypted(ThrottleLightingProtocol.setRequest(settings), timeout: 5) { ThrottleLightingProtocol.parseSettings($0) != nil }
+                guard let actual = ThrottleLightingProtocol.parseSettings(reply), actual == settings else {
+                    throw NinebotError.firmware("油门灯效回执与请求不一致")
+                }
+                throttleSettings = actual
+                status = "油门灯效设置已写入并验证"
+            } catch { status = "油门灯效写入失败：\(error.localizedDescription)" }
+        }
+    }
+
+    func readLightingSettings() {
+        guard authenticated, !isBusy else { return }
+        Task {
+            do {
+                let frame = try await sendEncrypted(LightingProtocol.readRequest(), timeout: 3) { LightingProtocol.isReply($0) }
+                guard let state = LightingProtocol.parse(frame) else { throw NinebotError.invalidFrame }
+                lightingStates = state
+                status = "P 档灯与行车灯设置已读取"
+            } catch { status = "灯效读取失败：\(error.localizedDescription)" }
+        }
+    }
+
+    func setLightingSettings(_ states: [LightingProtocol.State]) {
+        guard authenticated, !isBusy else { return }
+        Task {
+            do {
+                let requested = states.sorted { $0.zone < $1.zone }
+                let ack = try await sendEncrypted(LightingProtocol.request(states), timeout: 5) { LightingProtocol.isReply($0) }
+                guard let acknowledged = LightingProtocol.parse(ack), acknowledged.sorted(by: { $0.zone < $1.zone }) == requested else {
+                    throw NinebotError.firmware("灯效设置回执与请求不一致")
+                }
+                lightingStates = acknowledged
+                status = "灯效设置已写入并验证"
+            } catch { status = "灯效写入失败：\(error.localizedDescription)" }
+        }
+    }
+
+    func readPBreathColor() {
+        guard authenticated, !isBusy else { return }
+        Task {
+            do {
+                let reply = try await sendEncrypted(PBreathProtocol.readRequest, timeout: 4) { PBreathProtocol.parse($0) != nil }
+                guard let color = PBreathProtocol.parse(reply) else { throw NinebotError.invalidFrame }
+                pBreathColor = color
+                status = "P 档呼吸灯颜色已读取"
+            } catch { status = "P 档呼吸灯读取失败：\(error.localizedDescription)" }
+        }
+    }
+
+    func setPBreathColor(_ color: RGBColorValue) {
+        guard authenticated, !isBusy else { return }
+        Task {
+            do {
+                let reply = try await sendEncrypted(PBreathProtocol.setRequest(color), timeout: 4) { PBreathProtocol.parse($0) != nil }
+                guard let actual = PBreathProtocol.parse(reply), actual == color else {
+                    throw NinebotError.firmware("P 档呼吸灯颜色回执与设置不一致")
+                }
+                pBreathColor = actual
+                status = "P 档呼吸灯颜色已写入并验证"
+            } catch { status = "P 档呼吸灯写入失败：\(error.localizedDescription)" }
+        }
+    }
+
+    func readDisplayCap() {
+        guard authenticated, !isBusy else { return }
+        Task {
+            do {
+                let frame = try await sendEncrypted(DisplayCapProtocol.request, timeout: 3) { DisplayCapProtocol.parse($0) != nil }
+                guard let enabled = DisplayCapProtocol.parse(frame) else { throw NinebotError.invalidFrame }
+                displayCapEnabled = enabled
+                status = enabled ? "25 km/h 显示限制已关闭" : "25 km/h 显示限制已启用"
+            } catch { status = "仪表设置读取失败：\(error.localizedDescription)" }
+        }
+    }
+
+    func setDisplayCap(_ enabled: Bool) {
+        guard authenticated, !isBusy else { return }
+        Task {
+            do {
+                _ = try await sendEncrypted(DisplayCapProtocol.set(enabled), timeout: 3) { DisplayCapProtocol.parse($0) != nil }
+                let verify = try await sendEncrypted(DisplayCapProtocol.request, timeout: 3) { DisplayCapProtocol.parse($0) != nil }
+                guard let actual = DisplayCapProtocol.parse(verify), actual == enabled else { throw NinebotError.firmware("仪表设置回读与写入不一致") }
+                displayCapEnabled = actual
+                status = "仪表显示设置已写入并回读验证"
+            } catch { status = "仪表设置写入失败：\(error.localizedDescription)" }
+        }
+    }
+
+    func readMZ3SpeedUnlock() {
+        guard authenticated, !isBusy else { return }
+        Task {
+            do {
+                let frame = try await sendEncrypted(mz3SpeedReadFrame(), timeout: 3) { self.isMZ3SpeedReadReply($0) }
+                let unlocked = UInt16(frame[7]) | UInt16(frame[8]) << 8 == 0x5A01
+                mz3SpeedUnlocked = unlocked
+                status = unlocked ? "MZ3 速度显示已解锁" : "MZ3 速度显示锁定"
+            } catch { status = "MZ3 状态读取失败：\(error.localizedDescription)" }
+        }
+    }
+
+    func setMZ3SpeedUnlock(_ enabled: Bool) {
+        guard authenticated, !isBusy else { return }
+        Task {
+            do {
+                let magic: UInt16 = enabled ? 0x5A01 : 0x5A00
+                let frame = Data([0x5A, 0xA5, 2, 0x3E, 1, 2, 0xFE, UInt8(magic & 0xFF), UInt8(magic >> 8)])
+                _ = try await sendEncrypted(frame, timeout: 3) { self.isMZ3WriteAck($0) }
+                try await Task.sleep(for: .milliseconds(150))
+                let reply = try await sendEncrypted(mz3SpeedReadFrame(), timeout: 3) { self.isMZ3SpeedReadReply($0) }
+                let actual = UInt16(reply[7]) | UInt16(reply[8]) << 8 == 0x5A01
+                guard actual == enabled else { throw NinebotError.firmware("MZ3 写入后回读不一致") }
+                mz3SpeedUnlocked = actual
+                status = "MZ3 速度显示状态已写入并验证"
+            } catch { status = "MZ3 设置失败：\(error.localizedDescription)" }
+        }
+    }
+
+    func readTFTWifiInfo() {
+        guard authenticated, !isBusy else { return }
+        Task {
+            do {
+                let ssid = try await readTFTRegister(0xE3, count: 16)
+                let password = try await readTFTRegister(0xEB, count: 8)
+                let address = (try? await readTFTRegister(0xEF, count: 4)) ?? Data()
+                guard let name = String(data: ssid.prefix(while: { $0 != 0 }), encoding: .ascii), !name.isEmpty else {
+                    throw NinebotError.bluetooth("仪表未返回可用的 Wi-Fi 热点")
+                }
+                let passphrase = String(data: password.prefix(while: { $0 != 0 }), encoding: .ascii) ?? ""
+                let ip: String
+                if address.count >= 4 && address.prefix(4).contains(where: { $0 != 0 }) {
+                    let bytes = Array(address.prefix(4))
+                    let ordered = bytes[0] == 192 && bytes[1] == 168 ? bytes : Array(bytes.reversed())
+                    ip = ordered.map(String.init).joined(separator: ".")
+                } else { ip = "192.168.1.1" }
+                wifiInfo = TFTWifiInfo(ssid: name, password: passphrase, host: ip)
+                status = "已读取 TFT Wi-Fi 信息。请在系统 Wi-Fi 设置中手动加入热点后继续。"
+            } catch { status = "读取 TFT Wi-Fi 信息失败：\(error.localizedDescription)" }
+        }
+    }
+
+    private func readTFTRegister(_ register: UInt8, count: UInt8) async throws -> Data {
+        let request = Data([0x5A, 0xA5, 1, 0x3E, 0x23, 0x01, register, count])
+        let reply = try await sendEncrypted(request, timeout: 4) { frame in
+            frame.count >= 7 && frame[3] == 0x23 && frame[4] == 0x3E && frame[5] == 0x04 && frame[6] == register
+        }
+        let length = min(Int(reply[2]), max(0, reply.count - 7))
+        guard length >= Int(count) else { throw NinebotError.invalidLength }
+        return Data(reply[7..<(7 + length)])
+    }
+
     func writeTFTFirmware(_ data: Data, progress: @escaping (Double) -> Void) {
         writeFirmware(data, board: 0x23, isTFT: true, progress: progress)
     }
@@ -135,11 +357,36 @@ final class NinebotBLEController: NSObject, ObservableObject {
         writeFirmware(data, board: 0x01, isTFT: false, progress: progress)
     }
 
+    func writeTFTFirmwareOverWiFi(_ data: Data, progress: @escaping (Double) -> Void) {
+        guard authenticated else { status = "请先认证"; return }
+        guard let wifiInfo else { status = "请先读取 TFT Wi-Fi 信息"; return }
+        guard !isBusy, !data.isEmpty else { status = data.isEmpty ? "固件文件为空" : status; return }
+        isBusy = true; estimatedRemaining = nil; firmwareStartedAt = Date()
+        Task {
+            defer { isBusy = false }
+            do {
+                try await NinebotWiFiOTA.write(wifi: wifiInfo, firmware: data, onStatus: { [weak self] message in
+                    self?.status = message
+                }, onProgress: { fraction in
+                    progress(fraction)
+                    if fraction > 0 {
+                        let elapsed = Date().timeIntervalSince(self.firmwareStartedAt ?? Date())
+                        self.estimatedRemaining = elapsed * (1 - fraction) / fraction
+                    }
+                })
+                estimatedRemaining = 0
+                status = "TFT Wi-Fi 高速 OTA 完成，仪表正在重启刷写"
+            } catch { status = "TFT Wi-Fi OTA 失败：\(error.localizedDescription)" }
+        }
+    }
+
     private func writeFirmware(_ data: Data, board: UInt8, isTFT: Bool, progress: @escaping (Double) -> Void) {
         guard authenticated else { status = "请先认证"; return }
         guard !data.isEmpty else { status = "固件文件为空"; return }
         guard !isBusy else { return }
         isBusy = true
+        firmwareStartedAt = Date()
+        estimatedRemaining = nil
         Task {
             defer { isBusy = false }
             do {
@@ -170,13 +417,20 @@ final class NinebotBLEController: NSObject, ObservableObject {
                         let ack = reply.count > 6 ? reply[6] : 0
                         let replyData = reply.count > 7 ? Data(reply.dropFirst(7)) : Data()
                         if replyData.count >= 4 { acknowledgedIndex = Int(replyData[0]) | Int(replyData[1]) << 8 | Int(replyData[2]) << 16 | Int(replyData[3]) << 24 }
-                        if ack == 5 && retryCount < 3 { retryCount += 1; packet = acknowledgedIndex >= 0 && acknowledgedIndex < total ? acknowledgedIndex + 1 : packet + 1; continue }
+                        if ack == 5 && retryCount < 3 {
+                            retryCount += 1
+                            if isTFT, acknowledgedIndex >= -1, acknowledgedIndex < total { packet = acknowledgedIndex + 1 }
+                            continue
+                        }
                         if ack != 0 { throw NinebotError.firmware("IAP WRITE 错误 \(ack)，包 \(packet)") }
                     } else {
                         try await sendNoWait(iapFrame(command: 8, board: board, index: UInt8(index), data: chunk))
                     }
                     retryCount = 0
-                    progress(Double(packet + 1) / Double(total))
+                    let fraction = Double(packet + 1) / Double(total)
+                    let elapsed = Date().timeIntervalSince(firmwareStartedAt ?? Date())
+                    estimatedRemaining = fraction > 0 ? elapsed * (1 - fraction) / fraction : nil
+                    progress(fraction)
                     packet += 1
                     if packet < total && isTFT { try await Task.sleep(nanoseconds: 10_000_000) }
                 }
@@ -185,6 +439,7 @@ final class NinebotBLEController: NSObject, ObservableObject {
                 guard crcReply.count >= 7, crcReply[6] == 0 else { throw NinebotError.firmware("IAP CRC 校验失败") }
                 try await sendNoWait(Data([0x5A,0xA5,0,0x3E,board,10,0]))
                 status = "\(isTFT ? "TFT" : "DIS") 刷写完成，仪表正在重启"
+                estimatedRemaining = 0
             } catch { status = "\(isTFT ? "TFT" : "DIS") 刷写失败：\(error.localizedDescription)" }
         }
     }
@@ -209,28 +464,44 @@ final class NinebotBLEController: NSObject, ObservableObject {
     private func iapFrame(command: UInt8, board: UInt8, index: UInt8, data: Data) -> Data {
         Data([0x5A,0xA5,UInt8(data.count),0x3E,board,command,index]) + data
     }
-    private func sendEncrypted(_ frame: Data, timeout: Double) async throws -> Data {
-        guard var cipher = encryption else { throw NinebotError.notAuthenticated }
+    private func sendEncrypted(_ frame: Data, timeout: Double, responseMatches: ((Data) -> Bool)? = nil) async throws -> Data {
+        guard let cipher = encryption else { throw NinebotError.notAuthenticated }
         let ctr = frameCounter; frameCounter &+= 1
         let wire = try cipher.encryptFrame(counter: ctr, frame: frame); encryption = cipher
         return try await withCheckedThrowingContinuation { continuation in
             guard pending == nil else { continuation.resume(throwing: NinebotError.bluetooth("另一条请求正在等待响应")); return }
             let isIAP = (7...11).contains(frame[5])
-            pending = ({ $0.count >= 7 && $0[3] == frame[4] && (isIAP ? (7...11).contains($0[5]) : $0[5] == frame[5]) }, false, continuation)
+            pending = ({ response in
+                guard response.count >= 7 else { return false }
+                if let responseMatches { return responseMatches(response) }
+                if isIAP { return response[3] == frame[4] && (7...11).contains(response[5]) }
+                return response[3] == frame[4]
+                    && (response[5] == frame[5] || (frame[5] == 0x70 && response[5] == 0x71))
+                    && response[6] == frame[6]
+            }, false, continuation)
             enqueue(wire)
             writeTimeout?.cancel()
             writeTimeout = Task { try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000)); if pending != nil { failPending(NinebotError.bluetooth("仪表响应超时")) } }
         }
     }
     private func sendNoWait(_ frame: Data) async throws {
-        guard var cipher = encryption else { throw NinebotError.notAuthenticated }
+        guard let cipher = encryption else { throw NinebotError.notAuthenticated }
         let ctr = frameCounter; frameCounter &+= 1
         let wire = try cipher.encryptFrame(counter: ctr, frame: frame); encryption = cipher
         enqueue(wire)
     }
     private func enqueue(_ data: Data) {
         guard let peripheral, let tx else { status = "BLE 写入通道未就绪"; return }
-        writeQueue.append(data); pumpWrites()
+        let type: CBCharacteristicWriteType = tx.properties.contains(.writeWithoutResponse) ? .withoutResponse : .withResponse
+        let maximum = peripheral.maximumWriteValueLength(for: type)
+        guard maximum > 0 else { status = "BLE 写入通道不可用"; return }
+        var offset = 0
+        while offset < data.count {
+            let end = min(offset + maximum, data.count)
+            writeQueue.append(Data(data[offset..<end]))
+            offset = end
+        }
+        pumpWrites()
     }
     private func pumpWrites() {
         guard let peripheral, let tx else { return }
@@ -286,13 +557,22 @@ final class NinebotBLEController: NSObject, ObservableObject {
         guard let p = pending else { return }; pending = nil; writeTimeout?.cancel(); p.2.resume(throwing: error)
     }
     private func resetSession() {
-        authenticated = false; identitySerial = nil; encryption = nil; authParameter = Data(); serialBytes = Data(); rxBuffer = Data(); tx = nil; rx = nil; writeQueue = []; pending = nil
+        failPending(NinebotError.bluetooth("BLE 连接已关闭"))
+        authenticated = false; identitySerial = nil; encryption = nil; authParameter = Data(); serialBytes = Data(); rxBuffer = Data(); tx = nil; rx = nil; writeQueue = []; estimatedRemaining = nil; firmwareStartedAt = nil; wifiInfo = nil; powerSample = nil; powerPeakSample = nil; throttleSettings = nil; throttleInputs = nil; displayCapEnabled = nil; mz3SpeedUnlocked = nil; pBreathColor = nil
     }
     private func log(_ text: String) { logs.insert(text, at: 0); if logs.count > 150 { logs.removeLast() } }
     private func le32(_ value: UInt32) -> Data { Data((0..<4).map { UInt8(truncatingIfNeeded: value >> ($0*8)) }) }
+    private func mz3SpeedReadFrame() -> Data { Data([0x5A, 0xA5, 1, 0x3E, 0x01, 0x01, 0xFE, 0x02]) }
+    private func isMZ3SpeedReadReply(_ frame: Data) -> Bool {
+        frame.count >= 9 && frame[3] == 0x01 && frame[4] == 0x3E && frame[5] == 0x04 && frame[6] == 0xFE
+    }
+    private func isMZ3WriteAck(_ frame: Data) -> Bool {
+        guard frame.count >= 7, frame[3] == 0x01, frame[4] == 0x3E, frame[5] == 0x05 else { return false }
+        return frame[6] == 0xFE || (frame.count >= 8 && frame[7] == 0xFE) || (frame.count == 7 && frame[6] == 0)
+    }
 }
 
-extension NinebotBLEController: CBCentralManagerDelegate {
+extension NinebotBLEController: @preconcurrency CBCentralManagerDelegate {
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
         switch central.state { case .poweredOn: status = "蓝牙已就绪"; case .poweredOff: status = "请打开蓝牙"; case .unauthorized: status = "请在设置中允许蓝牙访问"; default: status = "蓝牙状态：\(central.state.rawValue)" }
     }
@@ -318,7 +598,7 @@ extension NinebotBLEController: CBCentralManagerDelegate {
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) { resetSession(); status = "仪表已断开" }
 }
 
-extension NinebotBLEController: CBPeripheralDelegate {
+extension NinebotBLEController: @preconcurrency CBPeripheralDelegate {
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
         guard error == nil, let services = peripheral.services else { status = "服务发现失败"; return }
         guard let service = services.first(where: { $0.uuid == nordicService }) ?? services.first(where: { $0.uuid == ninebotService }) else { status = "没有找到 Ninebot BLE 服务"; log("GATT services: \(services.map(\.uuid.uuidString))"); return }
@@ -344,7 +624,7 @@ extension NinebotBLEController: CBPeripheralDelegate {
         } catch { status = "Encryption2 初始握手失败：\(error.localizedDescription)" }
     }
     func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) { if let data = characteristic.value { handle(data) } }
-    func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) { if let error { log("BLE write: \(error.localizedDescription)") }; nextWrite() }
+    func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) { if let error { log("BLE write: \(error.localizedDescription)"); failPending(error) }; nextWrite() }
     func peripheralIsReady(toSendWriteWithoutResponse peripheral: CBPeripheral) { pumpWrites() }
 }
 

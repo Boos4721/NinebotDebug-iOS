@@ -17,7 +17,18 @@ struct FirmwareDocument: FileDocument {
 
 struct DashboardView: View {
     @StateObject private var ble = NinebotBLEController()
-    @State private var selectedFile: URL?
+    @StateObject private var remote = RemoteConfigurationService()
+    @State private var selectedProfile: NinebotModelProfile?
+    @State private var showStartupNotice = false
+    @State private var powerPeakThreshold = 50
+    @State private var powerPeakEnabled = false
+    @State private var throttleThreshold = 50
+    @State private var throttleSource = 0
+    @State private var throttleReleased = 0
+    @State private var throttleFull = 0
+    @State private var throttleEnabled = false
+    @State private var parkingLight = LightingProtocol.State.defaults(LightingProtocol.parking)
+    @State private var runningLight = LightingProtocol.State.defaults(LightingProtocol.running)
     @State private var firmwareData: Data?
     @State private var rawBackupData: Data?
     @State private var rawBackupName = "tft-firmware-original.raw"
@@ -31,26 +42,50 @@ struct DashboardView: View {
     @State private var showExport = false
     @State private var confirmationStage = 0
     @State private var confirmingTFT = true
+    @State private var useTFTWiFiOTA = false
     @State private var showWriteAlert = false
     @State private var showDisclaimer = !UserDefaults.standard.bool(forKey: "accepted-firmware-disclaimer")
     @State private var progress = 0.0
     @State private var importedFirmwareIsEncrypted = false
+    @State private var firmwareNote: String?
+    @State private var disFirmwareNote: String?
+    @State private var pBreathRed = RGBColorValue.pBreathDefault.red
+    @State private var pBreathGreen = RGBColorValue.pBreathDefault.green
+    @State private var pBreathBlue = RGBColorValue.pBreathDefault.blue
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(spacing: 18) {
-                    header
-                    connectionCard
-                    if let serial = ble.identitySerial { identityCard(serial) }
-                    tftCard
-                    disCard
-                    rgbCard
-                    logCard
-                    footer
-                }.padding(16)
+            TabView {
+                ScrollView {
+                    VStack(spacing: 18) {
+                        header
+                        connectionCard
+                        if let serial = ble.identitySerial { identityCard(serial) }
+                        vehicleDiagnosticsCard
+                        footer
+                    }.padding(16)
+                }
+                .tabItem { Label("车辆", systemImage: "scooter") }
+
+                ScrollView {
+                    VStack(spacing: 18) { header; modelProfileCard; tftCard; disCard; footer }.padding(16)
+                }
+                .tabItem { Label("固件", systemImage: "cpu") }
+
+                ScrollView {
+                    VStack(spacing: 18) {
+                        header
+                        if selectedProfile == .mzmix2024 { lightingCard; pBreathCard; powerPeakCard; throttleCard }
+                        rgbCard
+                        remoteSettingsCard
+                        logCard
+                        footer
+                    }.padding(16)
+                }
+                .tabItem { Label("控制与设置", systemImage: "slider.horizontal.3") }
             }
             .background(Color(red: 0.035, green: 0.047, blue: 0.071).ignoresSafeArea())
+            .tint(.cyan)
             .navigationTitle("九号仪表调试")
             .navigationBarTitleDisplayMode(.inline)
             .toolbarColorScheme(.dark, for: .navigationBar)
@@ -63,20 +98,55 @@ struct DashboardView: View {
                     if confirmationStage == 0 { confirmationStage = 1; showWriteAlert = true }
                     else {
                         confirmationStage = 0
-                        if confirmingTFT, let firmwareData { ble.writeTFTFirmware(firmwareData) { progress = $0 } }
+                        if confirmingTFT, let firmwareData {
+                            if useTFTWiFiOTA { ble.writeTFTFirmwareOverWiFi(firmwareData) { progress = $0 } }
+                            else { ble.writeTFTFirmware(firmwareData) { progress = $0 } }
+                        }
                         if !confirmingTFT, let disFirmwareData { ble.writeDISFirmware(disFirmwareData) { progress = $0 } }
                     }
                 }
                 Button("取消", role: .cancel) { confirmationStage = 0 }
             } message: {
                 Text(confirmationStage == 0
-                     ? "目标：\(confirmingTFT ? "五寸 TFT Z019CYX25E8C8297 v341" : "DIS 仪表")。固件不匹配可能导致仪表无法启动。确认已有可恢复的原厂备份。"
+                     ? "目标：\(confirmingTFT ? firmwareName : disFirmwareName) · 车型：\(selectedProfile?.rawValue ?? "未选择")。固件不匹配可能导致仪表无法启动。确认已有可恢复的原厂备份。"
                      : "再次确认你已核对固件来源、目标型号和恢复方案。写入过程中不要断开电源或蓝牙。")
             }
             .alert("固件写入说明", isPresented: $showDisclaimer) {
                 Button("我已了解") { UserDefaults.standard.set(true, forKey: "accepted-firmware-disclaimer") }
             } message: {
                 Text("固件写入可能导致仪表无法启动。仅使用与你的硬件型号匹配且来源可信的固件。此工具目前尚未验证 TFT BLE 固件读取协议；提取按钮会明确报告这一限制。")
+            }
+            .sheet(isPresented: $showStartupNotice) {
+                StartupNoticeView(notice: remote.configuration.notice)
+                    .presentationDetents([.medium, .large])
+            }
+            .onChange(of: ble.identitySerial) { serial in
+                selectedProfile = NinebotModelProfile.suggested(for: serial)
+            }
+            .onChange(of: ble.powerPeakSample) { sample in
+                guard let settings = sample?.settings else { return }
+                powerPeakEnabled = settings.enabled
+                powerPeakThreshold = settings.thresholdPercent
+            }
+            .onChange(of: ble.throttleSettings) { settings in
+                guard let settings else { return }
+                throttleEnabled = settings.enabled
+                throttleThreshold = settings.thresholdPercent
+                throttleSource = settings.source
+                throttleReleased = settings.releasedRaw
+                throttleFull = settings.fullThrottleRaw
+            }
+            .onChange(of: ble.lightingStates) { states in
+                if let value = states.first(where: { $0.zone == LightingProtocol.parking }) { parkingLight = value }
+                if let value = states.first(where: { $0.zone == LightingProtocol.running }) { runningLight = value }
+            }
+            .onChange(of: ble.pBreathColor) { color in
+                guard let color else { return }
+                pBreathRed = color.red; pBreathGreen = color.green; pBreathBlue = color.blue
+            }
+            .task {
+                await remote.refresh()
+                showStartupNotice = remote.configuration.notice.enabled
             }
         }
         .preferredColorScheme(.dark)
@@ -138,15 +208,85 @@ struct DashboardView: View {
         }
     }
 
+    private var modelProfileCard: some View {
+        Panel {
+            cardTitle("车型与固件范围", subtitle: "识别后自动建议；2PDA 等共用编码请手动确认", icon: "scooter")
+            Picker("车型配置", selection: $selectedProfile) {
+                Text("请选择车型").tag(nil as NinebotModelProfile?)
+                ForEach(NinebotModelProfile.allCases) { profile in
+                    Text(profile.rawValue).tag(Optional(profile))
+                }
+            }.pickerStyle(.menu).tint(.cyan)
+            Text(selectedProfile.map { "当前配置：\($0.rawValue) · DIS \($0.disFirmware.count) 个 · TFT \($0.tftFirmware.count) 个" } ?? "已识别车型编码共用或未知；请确认车辆铭牌和仪表板卡后手动选择。")
+                .font(.caption).foregroundStyle(.white.opacity(0.55))
+        }
+    }
+
+    private var vehicleDiagnosticsCard: some View {
+        VStack(spacing: 18) {
+            Panel {
+                cardTitle("仪表设置", subtitle: "支持的改写项会写入后回读验证", icon: "gauge.with.dots.needle.67percent")
+                if selectedProfile == .mzmix2024 {
+                    HStack {
+                        Button { ble.readDisplayCap() } label: { Label("读取显示限速", systemImage: "speedometer") }.buttonStyle(SecondaryButton())
+                        Button { ble.setDisplayCap(!(ble.displayCapEnabled ?? false)) } label: {
+                            Label(ble.displayCapEnabled == true ? "关闭显示修复" : "开启显示修复", systemImage: "arrow.left.arrow.right")
+                        }.buttonStyle(SecondaryButton()).disabled(ble.displayCapEnabled == nil)
+                    }.disabled(!ble.authenticated)
+                    if let value = ble.displayCapEnabled { Text(value ? "显示修复已启用 · 移除 25 km/h 数字上限" : "显示修复已关闭 · 保留原有限速显示").font(.caption).foregroundStyle(.cyan) }
+                } else {
+                    Text("先选择车型；仅对已确认支持的 DIS 固件显示专用设置项。")
+                        .font(.caption).foregroundStyle(.white.opacity(0.55))
+                }
+            }
+            if selectedProfile == .mz3 {
+                Panel {
+                    cardTitle("MZ3 可控速度显示", subtitle: "需要已刷入 MZ3 30 可控速度固件", icon: "speedometer")
+                    HStack {
+                        Button { ble.readMZ3SpeedUnlock() } label: { Label("读取状态", systemImage: "arrow.clockwise") }.buttonStyle(SecondaryButton())
+                        Button { ble.setMZ3SpeedUnlock(true) } label: { Text("解锁显示") }.buttonStyle(SecondaryButton())
+                        Button { ble.setMZ3SpeedUnlock(false) } label: { Text("恢复限制") }.buttonStyle(SecondaryButton())
+                    }.disabled(!ble.authenticated)
+                    if let enabled = ble.mz3SpeedUnlocked { Text(enabled ? "速度显示已解锁" : "速度显示处于限制状态").font(.caption).foregroundStyle(.cyan) }
+                }
+            }
+            if selectedProfile?.hasThrottleDiagnostics == true {
+                Panel {
+                    cardTitle("功率诊断", subtitle: "读 F4 电压/电流/功率诊断值", icon: "bolt.fill")
+                    Button { ble.readPowerDiagnostic() } label: { Label("读取功率诊断", systemImage: "waveform.path.ecg") }.buttonStyle(SecondaryButton()).disabled(!ble.authenticated)
+                    if let sample = ble.powerSample {
+                        HStack { diagnosticValue("原始", sample.rawValid ? String(sample.raw) : "无效"); diagnosticValue("标准化", sample.normalizedValid ? String(sample.normalized) : "无效"); diagnosticValue("除数", sample.divisorValid ? String(sample.divisor) : "无效") }
+                    }
+                    Text("样本是否有效按固件状态位判断；未连接实车时不会显示模拟读数。").font(.caption2).foregroundStyle(.white.opacity(0.45))
+                }
+            }
+        }
+    }
+
     private var tftCard: some View {
         Panel {
-            cardTitle("五寸 TFT 仪表", subtitle: "Z019CYX25E8C8297 · v341", icon: "display")
+            cardTitle("TFT 仪表", subtitle: selectedProfile.map { "\($0.rawValue) · \($0.tftFirmware.count) 个 TFT 固件" } ?? "先选车型，再加载匹配固件", icon: "display")
+            if let selectedProfile, !selectedProfile.tftFirmware.isEmpty {
+                Menu {
+                    ForEach(selectedProfile.tftFirmware, id: \.self) { name in
+                        Button(name) { loadBundledFirmware(name, asTFT: true) }
+                    }
+                } label: { Label("从所选车型加载 TFT 固件", systemImage: "chevron.down.circle") }.tint(.cyan)
+            }
             HStack(spacing: 10) {
-                Button { loadRecommendedTFT() } label: { Label("原厂 v341", systemImage: "checkmark.shield") }.buttonStyle(SecondaryButton())
                 Button { ble.extractTFTFirmware() } label: { Label("提取仪表固件", systemImage: "square.and.arrow.down") }.buttonStyle(SecondaryButton())
                 Button { importingTFT = true; isImporting = true } label: { Label("导入 BIN", systemImage: "folder") }.buttonStyle(SecondaryButton())
             }
-            Text("提取能力等待目标仪表 BLE 读取协议验证。当前源码没有读取命令，因此提取按钮不会向仪表发送未验证指令。")
+            HStack {
+                Button { ble.readTFTWifiInfo() } label: { Label("读取 TFT Wi-Fi", systemImage: "wifi") }.buttonStyle(SecondaryButton()).disabled(!ble.authenticated || ble.isBusy)
+                if let wifi = ble.wifiInfo {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(wifi.ssid).font(.caption.weight(.semibold)).foregroundStyle(.white)
+                        Text("密码：\(wifi.password.isEmpty ? "无" : wifi.password) · TCP \(wifi.host):16868").font(.caption2.monospaced()).foregroundStyle(.white.opacity(0.55))
+                    }
+                }
+            }
+            Text("提取能力等待目标仪表 BLE 读取协议验证。当前协议未提供已验证的闪存读取命令，因此提取按钮不会探测未知指令。")
                 .font(.caption).foregroundStyle(.orange.opacity(0.9)).fixedSize(horizontal: false, vertical: true)
             Divider().overlay(.white.opacity(0.1))
             HStack {
@@ -176,11 +316,15 @@ struct DashboardView: View {
                     Button("XTEA 加密刷写包") { encrypt(data, variant: .xtea) }.buttonStyle(SecondaryButton())
                 }
             }
+            if let firmwareNote { Text(firmwareNote).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
             if firmwareData != nil {
-                Button { confirmingTFT = true; confirmationStage = 0; showWriteAlert = true } label: {
-                    Label("刷写 TFT 固件", systemImage: "arrow.triangle.2.circlepath.circle.fill").frame(maxWidth: .infinity)
-                }.buttonStyle(PrimaryButton()).disabled(!ble.authenticated || ble.isBusy)
+                HStack {
+                    Button { confirmingTFT = true; useTFTWiFiOTA = false; confirmationStage = 0; showWriteAlert = true } label: { Label("BLE 刷写", systemImage: "antenna.radiowaves.left.and.right") }.buttonStyle(PrimaryButton())
+                    Button { confirmingTFT = true; useTFTWiFiOTA = true; confirmationStage = 0; showWriteAlert = true } label: { Label("Wi-Fi 高速 OTA", systemImage: "wifi") }.buttonStyle(PrimaryButton()).disabled(ble.wifiInfo == nil)
+                }.disabled(!ble.authenticated || ble.isBusy)
                 if ble.isBusy { ProgressView(value: progress).tint(.cyan) }
+                if useTFTWiFiOTA && ble.wifiInfo != nil { Text("开始前先在 iPhone 设置中加入仪表热点；OTA 会通过 192.168.1.1:16868 执行。").font(.caption).foregroundStyle(.orange) }
+                if let eta = ble.estimatedRemaining { Text("预计剩余 \(Int(eta).formatted()) 秒").font(.caption.monospacedDigit()).foregroundStyle(.cyan) }
             }
             if let rawBackupData {
                 Button {
@@ -194,19 +338,15 @@ struct DashboardView: View {
     private var disCard: some View {
         Panel {
             cardTitle("DIS 仪表", subtitle: "固件写入、推荐固件与回滚", icon: "gauge.with.dots.needle.67percent")
-            Text("固件型号：MZMIX2024 · MZ3 30 · Mmax2 110P · MZ MIX 25")
+            Text("固件型号：\(selectedProfile?.rawValue ?? "未选择车型")")
                 .font(.caption).foregroundStyle(.white.opacity(0.62))
-            Menu {
-                Button("MZMIX2024 · 原厂 + 时间电压 V1") { loadRecommendedDIS("DIS_WMDLB25FKA0960_v601_time_voltage_v1_blueEncrypt.bin", label: "MZMIX2024 原厂 + 时间电压 V1", hash: "406b2d3bc67ca73159d2308975d3db827d80671427859fbf133c3147034d803a") }
-                Button("MZMIX2024 · 原厂 + 时间电压 V2") { loadRecommendedDIS("DIS_WMDLB25FKA0960_v601_time_voltage_v2_index33_blueEncrypt.bin", label: "MZMIX2024 原厂 + 时间电压 V2", hash: "9374be930b5c176270a3c2e0001a9fbfe8b1ac5095c890a1db170822beaf23e5") }
-                Button("MZMIX2024 · 仅速度显示解锁") { loadRecommendedDIS("DIS_WMDLB25FKA0960_v601_speed.bin", label: "MZMIX2024 速度显示解锁", hash: "896707acff852ba2c8902ad6c9b424690130e72b3b2f5094ea0f0b3939b99973") }
-                Button("MZ3 30 · 原厂") { loadRecommendedDIS("MZ3_30_original.bin", label: "MZ3 30 原厂", hash: "05ce8df3d7e987291254e627da1e5dcac31f27fdbb03bb125ce5d23c099cd1ac") }
-                Button("MZ3 30 · 速度解锁") { loadRecommendedDIS("MZ3_30_speed.bin", label: "MZ3 30 速度解锁", hash: "120cae28f60ea52fcf0f595800867916f84127822aebfc741eb09438649a6d24") }
-                Button("Mmax2 110P · 原厂") { loadRecommendedDIS("MMAX2_110P_stock.bin", label: "Mmax2 110P 原厂", hash: "412b037f2ddc043316cfb90625535be7cca685c630ff4b65d0d29f38c536d28c") }
-                Button("Mmax2 110P · 速度解锁") { loadRecommendedDIS("MMAX2_110P_speed.bin", label: "Mmax2 110P 速度解锁", hash: "0e463517e5e06d547525681e459807b21bc81496dd5c38d7d322e5e330a82641") }
-                Button("MZ MIX 25 · 原厂") { loadRecommendedDIS("MZMIX25_stock.bin", label: "MZ MIX 25 原厂", hash: "10c06f9fb2fafeeefa9d6b5b5f2a23a571afa5b0392d961de9343c7299b835fe") }
-                Button("MZ MIX 25 · 速度解锁") { loadRecommendedDIS("MZMIX25_speed.bin", label: "MZ MIX 25 速度解锁", hash: "c0023c8fbddc0ad9cc258203511becc8228633adf437f8a322c0b1369bc519bc") }
-            } label: { Label("选择推荐 DIS 固件", systemImage: "chevron.down.circle").font(.caption.weight(.semibold)).foregroundStyle(.cyan) }
+            if let selectedProfile, !selectedProfile.disFirmware.isEmpty {
+                Menu {
+                    ForEach(selectedProfile.disFirmware, id: \.self) { name in
+                        Button(name) { loadBundledFirmware(name, asTFT: false) }
+                    }
+                } label: { Label("当前车型的内置 DIS 固件", systemImage: "chevron.down.circle").font(.caption.weight(.semibold)).foregroundStyle(.cyan) }
+            } else { Text("先选择并核实车型配置，再加载推荐固件。").font(.caption).foregroundStyle(.orange) }
             HStack {
                 Text(disFirmwareName).font(.caption).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
                 Spacer()
@@ -215,6 +355,7 @@ struct DashboardView: View {
             if disFirmwareData != nil {
                 Button { confirmingTFT = false; confirmationStage = 0; showWriteAlert = true } label: { Label("刷写 DIS 固件", systemImage: "arrow.triangle.2.circlepath") }.buttonStyle(PrimaryButton()).disabled(!ble.authenticated || ble.isBusy)
             }
+            if let disFirmwareNote { Text(disFirmwareNote).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
             Text("推荐资源会在加载时核对 SHA-256；刷写前仍须确认目标车型和板卡版本。完整实时读值诊断界面尚未移植。")
                 .font(.caption).foregroundStyle(.white.opacity(0.48))
         }
@@ -233,6 +374,98 @@ struct DashboardView: View {
                     Button(item.name) { ble.setHandleRGB(item.bytes) }.buttonStyle(SecondaryButton()).disabled(!ble.authenticated)
                 }
             }
+        }
+    }
+
+    private var lightingCard: some View {
+        VStack(spacing: 16) {
+            Panel {
+                cardTitle("灯条控制", subtitle: "读取和编辑 P 档灯与行车灯", icon: "lightbulb.led.fill")
+                LightingZoneEditor(title: "P 档灯", state: $parkingLight)
+                Divider().overlay(.white.opacity(0.1))
+                LightingZoneEditor(title: "行车灯", state: $runningLight)
+                HStack {
+                    Button { ble.readLightingSettings() } label: { Label("读取灯效", systemImage: "arrow.clockwise") }.buttonStyle(SecondaryButton()).disabled(!ble.authenticated)
+                    Button { ble.setLightingSettings([parkingLight, runningLight]) } label: { Label("写入并验证", systemImage: "checkmark") }.buttonStyle(SecondaryButton()).disabled(!ble.authenticated)
+                }
+            }
+        }
+    }
+
+    private var pBreathCard: some View {
+        Panel {
+            cardTitle("P 档呼吸灯颜色", subtitle: "F0 · 写入后读取回执确认", icon: "lightbulb")
+            Button { ble.readPBreathColor() } label: { Label("读取当前颜色", systemImage: "arrow.clockwise") }
+                .buttonStyle(SecondaryButton()).disabled(!ble.authenticated)
+            channelSlider("R", value: $pBreathRed)
+            channelSlider("G", value: $pBreathGreen)
+            channelSlider("B", value: $pBreathBlue)
+            Button { ble.setPBreathColor(.init(red: pBreathRed, green: pBreathGreen, blue: pBreathBlue)) } label: {
+                Label("写入 P 档呼吸灯颜色", systemImage: "checkmark")
+            }.buttonStyle(PrimaryButton()).disabled(!ble.authenticated)
+        }
+    }
+
+    private var powerPeakCard: some View {
+        Panel {
+            cardTitle("F5 功率峰值灯效", subtitle: "按本次启动期间学到的功率峰值触发", icon: "bolt.badge.clock")
+            Toggle("启用功率峰值灯效", isOn: $powerPeakEnabled).tint(.cyan).foregroundStyle(.white)
+            Stepper("触发阈值 \(powerPeakThreshold)%", value: $powerPeakThreshold, in: 0...100).foregroundStyle(.white)
+            HStack {
+                Button { ble.readPowerPeak() } label: { Label("读取", systemImage: "arrow.clockwise") }.buttonStyle(SecondaryButton()).disabled(!ble.authenticated)
+                Button { ble.setPowerPeak(.init(enabled: powerPeakEnabled, thresholdPercent: powerPeakThreshold, red: 255, green: 105, blue: 180, secondRed: 0, secondGreen: 215, secondBlue: 255)) } label: { Label("写入设置", systemImage: "checkmark") }.buttonStyle(SecondaryButton()).disabled(!ble.authenticated)
+                Button { ble.clearPowerPeak() } label: { Label("清峰值", systemImage: "trash") }.buttonStyle(SecondaryButton()).disabled(!ble.authenticated)
+            }
+            if let sample = ble.powerPeakSample {
+                Text("当前 \(sample.flags & 1 != 0 ? String(sample.raw) : "无效") · 峰值 \(sample.flags & 2 != 0 ? String(sample.peak) : "尚无正值") · \(sample.percent)% · tick \(sample.tick)")
+                    .font(.caption.monospaced()).foregroundStyle(.cyan)
+            }
+        }
+    }
+
+    private var throttleCard: some View {
+        Panel {
+            cardTitle("F2/F3 油门灯效诊断", subtitle: "MZMIX2024 油门输入校准与灯效", icon: "hand.raised.fingers.spread")
+            Button { ble.readThrottleDiagnostics() } label: { Label("读取油门设置与原始输入", systemImage: "waveform.path") }.buttonStyle(SecondaryButton()).disabled(!ble.authenticated)
+            Picker("输入来源", selection: $throttleSource) { Text("MCU").tag(0); Text("本机 ADC").tag(1); Text("VCU CAN").tag(2) }.pickerStyle(.segmented)
+            Stepper("释放端点 \(throttleReleased)", value: $throttleReleased, in: 0...(throttleSource == 0 ? 255 : 65535))
+            Stepper("满油门端点 \(throttleFull)", value: $throttleFull, in: 0...(throttleSource == 0 ? 255 : 65535))
+            Stepper("触发阈值 \(throttleThreshold)%", value: $throttleThreshold, in: 0...100)
+            Toggle("启用油门灯效", isOn: $throttleEnabled).tint(.cyan)
+            Button {
+                ble.setThrottleSettings(.init(enabled: throttleEnabled, thresholdPercent: throttleThreshold, source: throttleSource, red: 255, green: 105, blue: 180, releasedRaw: throttleReleased, fullThrottleRaw: throttleFull))
+            } label: { Label("写入并回读", systemImage: "checkmark") }.buttonStyle(SecondaryButton()).disabled(!ble.authenticated || (throttleEnabled && throttleReleased == throttleFull))
+            if let settings = ble.throttleSettings {
+                Text("已保存：\(settings.enabled ? "启用" : "关闭") · 来源 \(settings.source) · 端点 \(settings.releasedRaw) → \(settings.fullThrottleRaw)").font(.caption).foregroundStyle(.cyan)
+            }
+            if let inputs = ble.throttleInputs {
+                Text("MCU \(inputs.mcuHandle) · 本机 ADC \(inputs.localHandleAD) · VCU CAN \(inputs.vcuCANHandleAD) · 5V \(inputs.vcu5VAD) · 有效位 0x\(String(inputs.validMask, radix: 16))").font(.caption.monospaced()).foregroundStyle(.white.opacity(0.6))
+            }
+        }
+    }
+
+    private var remoteSettingsCard: some View {
+        Panel {
+            cardTitle("应用更新与公告", subtitle: "启动时读取上游公开配置并缓存", icon: "megaphone")
+            Button { Task { await remote.refresh(); showStartupNotice = remote.configuration.notice.enabled } } label: { Label("刷新公告", systemImage: "arrow.clockwise") }.buttonStyle(SecondaryButton())
+            if let update = remote.configuration.iosUpdate {
+                Text(update.updateAvailable ? "iOS 新版本：\(update.versionName) (\(update.versionCode))" : "当前版本已是最新").font(.caption).foregroundStyle(update.forceUpdate ? .orange : .cyan)
+                if !update.releaseNotes.isEmpty { Text(update.releaseNotes).font(.caption).foregroundStyle(.white.opacity(0.6)) }
+                if let url = update.downloadURL { Link("打开下载页面", destination: url).font(.caption) }
+            } else { Text("未获取到 iOS 更新信息").font(.caption).foregroundStyle(.white.opacity(0.5)) }
+            if !remote.configuration.notice.title.isEmpty { Text(remote.configuration.notice.title).font(.caption.weight(.semibold)).foregroundStyle(.white) }
+        }
+    }
+
+    private func diagnosticValue(_ title: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) { Text(title).font(.caption2).foregroundStyle(.white.opacity(0.45)); Text(value).font(.caption.monospacedDigit()).foregroundStyle(.cyan) }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func channelSlider(_ name: String, value: Binding<Int>) -> some View {
+        HStack(spacing: 8) {
+            Text(name).font(.caption.monospaced()).foregroundStyle(.white.opacity(0.55)).frame(width: 24, alignment: .leading)
+            Slider(value: Binding(get: { Double(value.wrappedValue) }, set: { value.wrappedValue = Int($0.rounded()) }), in: 0...255).tint(.cyan)
+            Text("\(value.wrappedValue)").font(.caption.monospacedDigit()).foregroundStyle(.white.opacity(0.7)).frame(width: 34, alignment: .trailing)
         }
     }
 
@@ -263,9 +496,9 @@ struct DashboardView: View {
             let access = url.startAccessingSecurityScopedResource(); defer { if access { url.stopAccessingSecurityScopedResource() } }
             let data = try Data(contentsOf: url, options: .mappedIfSafe)
             guard !data.isEmpty else { throw NinebotError.firmware("选择的固件文件为空") }
-            selectedFile = url
             if importingTFT { firmwareData = data; firmwareName = url.lastPathComponent; rawBackupData = data; rawBackupName = url.lastPathComponent + ".original"; importedFirmwareIsEncrypted = true }
-            else { disFirmwareData = data; disFirmwareName = url.lastPathComponent }
+            else { disFirmwareData = data; disFirmwareName = url.lastPathComponent; disFirmwareNote = nil }
+            if importingTFT { firmwareNote = nil }
             ble.status = "固件已导入 · \(data.count) bytes · SHA-256 \(SHA256.hash(data: data).hexString)"
         } catch { ble.status = "导入失败：\(error.localizedDescription)" }
     }
@@ -290,29 +523,83 @@ struct DashboardView: View {
         exportCurrent()
     }
 
-    private func loadRecommendedTFT() {
-        let filename = "TFT_Z019CYX25E8C8297_v341_blueEncrypt.bin"
-        guard let url = Bundle.main.url(forResource: filename, withExtension: nil, subdirectory: "FirmwareAssets"),
-              let data = try? Data(contentsOf: url), data.count == 1_791_280,
-              SHA256.hash(data: data).hexString == "6610f143cc2c11b0ede7815db923e775f0751aea42653995b7eb063c02583bfa" else {
-            ble.status = "内置 TFT 原厂固件缺失或 SHA-256 校验失败"; return
+    private func loadBundledFirmware(_ filename: String, asTFT: Bool) {
+        guard let asset = FirmwareAssetCatalog.item(named: filename) else {
+            ble.status = "固件未登记于带校验值的清单：\(filename)"; return
         }
-        firmwareData = data; rawBackupData = data; firmwareName = filename; rawBackupName = filename + ".backup"; importedFirmwareIsEncrypted = true
-        ble.status = "已加载并验证原厂 TFT v341 · SHA-256 OK"
-    }
-
-    private func loadRecommendedDIS(_ filename: String, label: String, hash: String) {
-        guard let url = Bundle.main.url(forResource: filename, withExtension: nil, subdirectory: "FirmwareAssets"),
-              let data = try? Data(contentsOf: url), SHA256.hash(data: data).hexString == hash else {
-            ble.status = "DIS 固件缺失或 SHA-256 校验失败"; return
-        }
-        disFirmwareData = data; disFirmwareName = label + " · " + filename
-        ble.status = "已加载并验证 \(label) · SHA-256 OK"
+        do {
+            let data = try asset.load()
+            if asTFT {
+                firmwareData = data; firmwareName = filename; rawBackupData = data; rawBackupName = filename + ".original"; importedFirmwareIsEncrypted = filename.contains("blueEncrypt"); firmwareNote = asset.note
+            } else {
+                disFirmwareData = data; disFirmwareName = asset.displayName + " · " + filename; disFirmwareNote = asset.note
+            }
+            ble.status = "已加载并核验 \(asset.displayName) · SHA-256 OK"
+        } catch { ble.status = error.localizedDescription }
     }
 
     private func exportCurrent() {
         guard let firmwareData else { return }
         exportDocument = FirmwareDocument(data: firmwareData); exportName = firmwareName; showExport = true
+    }
+}
+
+private struct StartupNoticeView: View {
+    let notice: StartupNotice
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text(notice.content).font(.body).foregroundStyle(.white.opacity(0.82)).frame(maxWidth: .infinity, alignment: .leading)
+                    if !notice.contact.isEmpty { Text("联系：\(notice.contact)").font(.caption).foregroundStyle(.cyan) }
+                }.padding(20)
+            }
+            .background(Color(red: 0.035, green: 0.047, blue: 0.071).ignoresSafeArea())
+            .navigationTitle(notice.title.isEmpty ? "公告" : notice.title)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+        }.preferredColorScheme(.dark)
+    }
+}
+
+private struct LightingZoneEditor: View {
+    let title: String
+    @Binding var state: LightingProtocol.State
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+            Picker("灯效模式", selection: Binding(get: { state.mode }, set: { state.mode = $0 })) {
+                Text("常亮").tag(LightingProtocol.solid)
+                Text("爆闪").tag(LightingProtocol.strobe)
+                Text("呼吸").tag(LightingProtocol.breathing)
+                Text("双色交替").tag(LightingProtocol.alternating)
+                Text("彩虹").tag(LightingProtocol.rainbow)
+            }.pickerStyle(.segmented)
+            channelRow("R", value: $state.red)
+            channelRow("G", value: $state.green)
+            channelRow("B", value: $state.blue)
+            if state.mode == LightingProtocol.alternating {
+                Text("第二颜色").font(.caption).foregroundStyle(.white.opacity(0.6))
+                channelRow("R₂", value: $state.secondRed)
+                channelRow("G₂", value: $state.secondGreen)
+                channelRow("B₂", value: $state.secondBlue)
+            }
+            if state.mode == LightingProtocol.strobe {
+                Stepper("爆闪频率 \(state.strobeHz) Hz", value: $state.strobeHz, in: 1...10)
+                    .font(.caption).foregroundStyle(.white.opacity(0.7))
+            }
+        }
+    }
+
+    private func channelRow(_ name: String, value: Binding<Int>) -> some View {
+        HStack(spacing: 8) {
+            Text(name).font(.caption.monospaced()).foregroundStyle(.white.opacity(0.55)).frame(width: 24, alignment: .leading)
+            Slider(value: Binding(get: { Double(value.wrappedValue) }, set: { value.wrappedValue = Int($0.rounded()) }), in: 0...255)
+                .tint(.cyan)
+            Text("\(value.wrappedValue)").font(.caption.monospacedDigit()).foregroundStyle(.white.opacity(0.7)).frame(width: 34, alignment: .trailing)
+        }
     }
 }
 

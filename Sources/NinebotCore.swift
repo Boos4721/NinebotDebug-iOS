@@ -20,19 +20,40 @@ enum NinebotError: LocalizedError {
 }
 
 enum NinebotModelCatalog {
-    static let models: [String: String] = [
-        "2PDE": "MzMIX 2025", "2PDA": "MzMAX 2025 / MMAX2 110P",
-        "0WDA": "MzMIX 2024", "2PDD": "Mz110", "2VDA": "MMAX110 Mk2",
-        "1RDA": "MMAX2 110P", "1RDF": "MMAX2 110P EVA", "N4DE": "Dz110P",
-        "N4DI": "Dz110P Mk2", "1PDB": "Kz110", "0KDK": "F2z110 MAX",
-        "0MDA": "Cz90", "26DA": "Fz1 60", "36DC": "Fz3 30",
-        "36DB": "Fz3 110", "3QDB": "Fz5 110", "4LDA": "Mz3 30",
-        "4LDB": "Mz3 30 闪骑", "2HDC": "N3 70c"
+    static let models: [String: [String]] = [
+        "2PDE": ["MzMIX 2025"], "2PDA": ["MzMAX 2025", "MMAX2 110P"],
+        "0WDA": ["MzMIX 2024"], "2PDD": ["Mz110"], "2VDA": ["MMAX110 Mk2"],
+        "1RDA": ["MMAX2 110P"], "1RDF": ["MMAX2 110P EVA"], "N4DE": ["Dz110P"],
+        "N4DI": ["Dz110P Mk2"], "1PDB": ["Kz110"], "0KDK": ["F2z110 MAX"],
+        "0MDA": ["Cz90"], "26DA": ["Fz1 60"], "36DC": ["FZ330"],
+        "36DB": ["Fz3 110"], "3QDB": ["Fz5 110"], "4LDA": ["Mz3 30"],
+        "4LDB": ["Mz3 30 闪骑"], "2HDC": ["N3 70c"]
     ]
 
     static func displayName(_ serial: String?) -> String? {
+        guard let serial else { return nil }
+        return models[String(serial.trimmingCharacters(in: .whitespacesAndNewlines).prefix(4)).uppercased()]?.joined(separator: " / ")
+    }
+
+    static func modelCode(_ serial: String?) -> String? {
         guard let serial, serial.count >= 4 else { return nil }
-        return models[String(serial.prefix(4)).uppercased()]
+        let code = String(serial.trimmingCharacters(in: .whitespacesAndNewlines).prefix(4)).uppercased()
+        return models[code] == nil ? nil : code
+    }
+
+    static func suggestedFirmwareProfile(_ serial: String?) -> String? {
+        guard let code = modelCode(serial) else { return nil }
+        switch code {
+        case "4LDA", "4LDB", "36DC": return code == "36DC" ? "FZ330" : "MZ3 30"
+        case "2PDE": return "MZ MIX 25"
+        case "1RDA", "1RDF": return "Mmax2 110P"
+        case "0WDA": return "MZMIX2024"
+        case "2PDA": return nil // Shared prefix; ask the rider to choose the correct board profile.
+        case "0KDK": return "F2z 110 Max"
+        case "0MDA": return "Cz90"
+        case "36DB": return "Fz3 110"
+        default: return nil
+        }
     }
 }
 

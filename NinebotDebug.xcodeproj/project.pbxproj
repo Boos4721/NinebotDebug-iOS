@@ -10,6 +10,9 @@
 		A10000000000000000000003 /* NinebotBLE.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000003 /* NinebotBLE.swift */; };
 		A10000000000000000000004 /* FirmwareAssets in Resources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000005 /* FirmwareAssets */; };
 		A10000000000000000000005 /* NinebotCoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000006 /* NinebotCoreTests.swift */; };
+		A10000000000000000000006 /* NinebotPortCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000009 /* NinebotPortCore.swift */; };
+		A10000000000000000000007 /* NinebotRemoteConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000010 /* NinebotRemoteConfig.swift */; };
+		A10000000000000000000008 /* NinebotWiFiOTA.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000011 /* NinebotWiFiOTA.swift */; };
 /* End PBXBuildFile section */
 /* Begin PBXContainerItemProxy section */
 		A30000000000000000000001 /* PBXContainerItemProxy */ = {isa = PBXContainerItemProxy; containerPortal = A40000000000000000000001 /* Project object */; proxyType = 1; remoteGlobalIDString = A50000000000000000000001; remoteInfo = NinebotDebug; };
@@ -23,6 +26,9 @@
 		A20000000000000000000006 /* NinebotCoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NinebotCoreTests.swift; sourceTree = "<group>"; };
 		A20000000000000000000007 /* NinebotDebug.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = NinebotDebug.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A20000000000000000000008 /* NinebotDebugTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = NinebotDebugTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		A20000000000000000000009 /* NinebotPortCore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NinebotPortCore.swift; sourceTree = "<group>"; };
+		A20000000000000000000010 /* NinebotRemoteConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NinebotRemoteConfig.swift; sourceTree = "<group>"; };
+		A20000000000000000000011 /* NinebotWiFiOTA.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NinebotWiFiOTA.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 /* Begin PBXFrameworksBuildPhase section */
 		A60000000000000000000001 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
@@ -32,7 +38,7 @@
 		A70000000000000000000001 = {isa = PBXGroup; children = (A70000000000000000000002 /* NinebotDebug-iOS */, A70000000000000000000003 /* Products */, ); sourceTree = "<group>"; };
 		A70000000000000000000002 /* NinebotDebug-iOS */ = {isa = PBXGroup; children = (A70000000000000000000004 /* Sources */, A70000000000000000000005 /* Tests */, A20000000000000000000004 /* Info.plist */, A20000000000000000000005 /* FirmwareAssets */, ); sourceTree = "<group>"; };
 		A70000000000000000000003 /* Products */ = {isa = PBXGroup; children = (A20000000000000000000007 /* NinebotDebug.app */, A20000000000000000000008 /* NinebotDebugTests.xctest */, ); name = Products; sourceTree = "<group>"; };
-		A70000000000000000000004 /* Sources */ = {isa = PBXGroup; children = (A20000000000000000000001 /* NinebotApp.swift */, A20000000000000000000002 /* NinebotCore.swift */, A20000000000000000000003 /* NinebotBLE.swift */, ); path = Sources; sourceTree = "<group>"; };
+		A70000000000000000000004 /* Sources */ = {isa = PBXGroup; children = (A20000000000000000000001 /* NinebotApp.swift */, A20000000000000000000002 /* NinebotCore.swift */, A20000000000000000000003 /* NinebotBLE.swift */, A20000000000000000000009 /* NinebotPortCore.swift */, A20000000000000000000010 /* NinebotRemoteConfig.swift */, A20000000000000000000011 /* NinebotWiFiOTA.swift */, ); path = Sources; sourceTree = "<group>"; };
 		A70000000000000000000005 /* Tests */ = {isa = PBXGroup; children = (A20000000000000000000006 /* NinebotCoreTests.swift */, ); path = Tests; sourceTree = "<group>"; };
 /* End PBXGroup section */
 /* Begin PBXNativeTarget section */
@@ -47,7 +53,7 @@
 		A90000000000000000000004 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXResourcesBuildPhase section */
 /* Begin PBXSourcesBuildPhase section */
-		A90000000000000000000001 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000001 /* NinebotApp.swift in Sources */, A10000000000000000000002 /* NinebotCore.swift in Sources */, A10000000000000000000003 /* NinebotBLE.swift in Sources */, ); runOnlyForDeploymentPostprocessing = 0; };
+		A90000000000000000000001 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000001 /* NinebotApp.swift in Sources */, A10000000000000000000002 /* NinebotCore.swift in Sources */, A10000000000000000000003 /* NinebotBLE.swift in Sources */, A10000000000000000000006 /* NinebotPortCore.swift in Sources */, A10000000000000000000007 /* NinebotRemoteConfig.swift in Sources */, A10000000000000000000008 /* NinebotWiFiOTA.swift in Sources */, ); runOnlyForDeploymentPostprocessing = 0; };
 		A90000000000000000000003 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000005 /* NinebotCoreTests.swift in Sources */, ); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXSourcesBuildPhase section */
 /* Begin PBXTargetDependency section */
