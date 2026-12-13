@@ -28,7 +28,10 @@ jobs:
         run: xcodebuild -project NinebotDebug.xcodeproj -scheme NinebotDebug -destination 'platform=iOS Simulator,name=iPhone 17,OS=latest' -derivedDataPath "$RUNNER_TEMP/NinebotDerivedData" -parallel-testing-enabled NO -enableCodeCoverage NO CODE_SIGNING_ALLOWED=NO test
       - name: Package simulator and corresponding sources
         run: |
-          ditto -ck --keepParent "$RUNNER_TEMP/NinebotDerivedData/Build/Products/Debug-iphonesimulator/NinebotDebug.app" "$RUNNER_TEMP/NinebotDebug-simulator.zip"
+          APP="$RUNNER_TEMP/NinebotDerivedData/Build/Products/Debug-iphonesimulator/NinebotDebug.app"
+          codesign --force --sign - --timestamp=none "$APP/Frameworks/NinebotTFTQEMU.framework"
+          codesign --verify --strict "$APP/Frameworks/NinebotTFTQEMU.framework"
+          ditto -ck --keepParent "$APP" "$RUNNER_TEMP/NinebotDebug-simulator.zip"
           Scripts/package-ios-source.sh "$RUNNER_TEMP/NinebotDebug-iOS-source.tar.gz"
       - name: Upload simulator app
         uses: actions/upload-artifact@v4

@@ -20,15 +20,17 @@ xcodebuild \
   CODE_SIGNING_ALLOWED=NO \
   build
 
-APP_PATH="$TEMP_DIR/DerivedData/Build/Products/Release-iphoneos/NinebotDebug.app"
-test -d "$APP_PATH"
+APP_PATH="$TEMP_DIR/Payload/NinebotDebug.app"
+mkdir -p "$TEMP_DIR/Payload"
+ditto "$TEMP_DIR/DerivedData/Build/Products/Release-iphoneos/NinebotDebug.app" "$APP_PATH"
+xattr -cr "$APP_PATH"
 FRAMEWORK="$APP_PATH/Frameworks/NinebotTFTQEMU.framework"
 test -s "$FRAMEWORK/Notices.txt"
 test "$(xcrun lipo -archs "$FRAMEWORK/NinebotTFTQEMU")" = arm64
 test "$(xcrun lipo -archs "$APP_PATH/NinebotDebug")" = arm64
-mkdir -p "$TEMP_DIR/Payload"
-ditto "$APP_PATH" "$TEMP_DIR/Payload/NinebotDebug.app"
-xattr -cr "$TEMP_DIR/Payload/NinebotDebug.app"
+# Xcode strips headers during embedding but skips CodeSignOnCopy for unsigned builds.
+codesign --force --sign - --timestamp=none "$FRAMEWORK"
+codesign --verify --strict "$FRAMEWORK"
 python3 - "$TEMP_DIR" "$OUTPUT_PATH" <<'PY'
 import os
 import pathlib
