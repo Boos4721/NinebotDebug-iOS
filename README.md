@@ -5,10 +5,10 @@ SwiftUI and CoreBluetooth port of [EVWD1337/NinebotDebug](https://github.com/EVW
 ## Features
 
 - BLE discovery, Ninebot GATT setup, Encryption2 identity, saved-key login, temporary pairing, and Keychain key storage.
-- Model profile suggestions, 38 integrity-checked firmware assets, document import/export, and TEA/XTEA conversion.
+- Model profile suggestions, 39 integrity-checked firmware assets downloaded from GitHub Releases on demand, document import/export, and TEA/XTEA conversion. Firmware binaries are not embedded in the app.
 - DIS/TFT Bluetooth IAP and TFT Wi-Fi TCP OTA on port 16868. Read TFT hotspot credentials over BLE, then join that hotspot in iOS Settings before starting Wi-Fi OTA.
 - MZMIX2024 F0/F1 lighting, F2/F3 throttle diagnostics/settings, F4 power diagnostics, F5 peak-light settings, and F7 display repair controls.
-- Generic TFT profile for manually imported BIN files, without automatic firmware recommendations.
+- Generic TFT profile for manually imported BIN files or the 2.5.15 Xiaomi-theme TFT image hosted in GitHub Releases.
 - Light and dark themes with a saved preference and an option to follow the system. The app is named NinebotDebug and includes an instrument-themed icon.
 - iOS update metadata with a seven-day cache fallback. Legacy upstream startup notices are ignored.
 
@@ -23,7 +23,9 @@ SwiftUI and CoreBluetooth port of [EVWD1337/NinebotDebug](https://github.com/EVW
 
 The unit tests cover crypto round trips, model ambiguity, firmware SHA-256/size, remote config URL validation, and protocol frame parsing. Simulator tests do not verify BLE, Wi-Fi association, firmware acceptance, or real vehicle behavior.
 
-GitHub Actions runs the simulator build and unit tests on pushes and pull requests. Push a tag such as `ios-v2.8.5` to build an unsigned IPA and publish it with a SHA-256 checksum as a GitHub Release.
+GitHub Actions runs the simulator build and unit tests on pushes and pull requests. Push a tag such as `ios-v2.8.6` to build an unsigned IPA and publish it with SHA-256 manifests and the firmware BIN files as a GitHub Release.
+
+The **Sync Upstream Releases** workflow checks `EVWD1337/NinebotDebug` every six hours and can also run from Actions manually. It mirrors published upstream releases and their assets using `upstream-<tag>` names, keeps iOS releases separate, verifies downloaded asset hashes when GitHub provides them, and skips unchanged releases. The optional `tag` input syncs only that upstream version; omitting it checks all published releases.
 
 ## Unsigned IPA for AltStore / SideStore
 
@@ -39,4 +41,4 @@ The upstream app documents host-to-display IAP BEGIN, WRITE, CRC, and RESET but 
 
 ## Firmware handling
 
-All 38 bundled assets have size and SHA-256 metadata in Sources/NinebotPortCore.swift; load bundled images through BundledFirmware.load. Profile 2PDA is ambiguous and requires manual selection. Third-party/unverified assets retain explanatory notes in the UI. Verify target board, keep an original recovery image, and maintain stable vehicle power during firmware writes.
+The 39 release assets have expected sizes and SHA-256 metadata in `Sources/NinebotPortCore.swift`. The app downloads a selected image only when requested, validates it, and caches verified bytes locally. Choose GitHub or one of the proxy routes (`gh-proxy.com`, `github.tbap.top`, `ghm.078465.xyz`, or `cdn.gh-proxy.org`); `gh-proxy.com` is the default. Profile 2PDA is ambiguous and requires manual selection. Third-party/unverified assets retain explanatory notes in the UI. Verify target board, keep an original recovery image, and maintain stable vehicle power during firmware writes.

@@ -14,7 +14,7 @@ enum NinebotModelProfile: String, CaseIterable, Identifiable {
     case cz90 = "Cz90"
     case nzmix = "NZMIX"
     case f90m = "F90M / 老款 FZMix"
-    case genericTFT = "通用 TFT（仅导入 BIN）"
+    case genericTFT = "通用 TFT"
 
     var id: String { rawValue }
 
@@ -70,7 +70,8 @@ enum NinebotModelProfile: String, CaseIterable, Identifiable {
         case .mz3, .fz330, .fz3110, .mzmax2025: return ["MZ3_30_TFT_v607_stock.bin", "MZ3_30_TFT_v607_egg.bin"]
         case .f2z: return []
         case .f2zMax: return ["F2Z_110MAX_TFT_v342.bin"]
-        case .mmax2, .mzmix25, .cz90, .nzmix, .f90m, .genericTFT: return []
+        case .mmax2, .mzmix25, .cz90, .nzmix, .f90m: return []
+        case .genericTFT: return ["tft_2.5.15_firmware.bin"]
         }
     }
 
@@ -116,7 +117,7 @@ enum PBreathProtocol {
     private static func frame(_ payload: [UInt8]) -> Data { Data([0x5A, 0xA5, UInt8(payload.count), 0x3E, 1, 0x70, index] + payload) }
 }
 
-struct BundledFirmware: Identifiable, Hashable {
+struct ReleaseFirmware: Identifiable, Hashable {
     let fileName: String
     let sha256: String
     let size: Int
@@ -124,21 +125,20 @@ struct BundledFirmware: Identifiable, Hashable {
     let note: String?
 
     var id: String { fileName }
+    var downloadURL: URL { FirmwareAssetCatalog.releaseBaseURL.appendingPathComponent(fileName) }
 
-    func load(from bundle: Bundle = .main) throws -> Data {
-        guard let url = bundle.url(forResource: fileName, withExtension: nil, subdirectory: "FirmwareAssets") else {
-            throw NinebotError.firmware("内置固件缺失：\(fileName)")
-        }
-        let data = try Data(contentsOf: url, options: .mappedIfSafe)
+    func validate(_ data: Data) throws {
         guard data.count == size, SHA256.hash(data: data).hexString == sha256 else {
             throw NinebotError.firmware("固件大小或 SHA-256 校验失败：\(fileName)")
         }
-        return data
     }
 }
 
 enum FirmwareAssetCatalog {
-    static let all: [BundledFirmware] = [
+    static let releaseTag = "ios-v2.8.6"
+    static let releasePageURL = URL(string: "https://github.com/Boos4721/NinebotDebug-iOS/releases/tag/\(releaseTag)")!
+    static let releaseBaseURL = URL(string: "https://github.com/Boos4721/NinebotDebug-iOS/releases/download/\(releaseTag)")!
+    static let all: [ReleaseFirmware] = [
         item("CZ90_DIS_v1323_speed.bin", "657e0498c52c3b9372eb41b84afc8543b04ec82545c63aaaa23d6df0c9bae927", 438024, "Cz90 显示解锁", "第三方上传固件"),
         item("CZ90_DIS_v1323_stock.bin", "9d214c1871fc2f4217e8e72eb7333d0ec6d1dfb6f70e89661e22c0fe2106c88d", 438024, "Cz90 原厂恢复"),
         item("DIS_WMDLB25FKA0960_v601_blueEncrypt.bin", "7b1fe3e991e46bd17ae0f5bfd817efcaa00b94a4c895b58752c1e3742321e6f5", 385024, "MZMIX2024 原厂"),
@@ -176,12 +176,13 @@ enum FirmwareAssetCatalog {
         item("NZMIX_DIS_v314_displayv4.bin", "d074a84e0ce663bb2f620964222ac7c4d69b177df6d53a136374b70f42503d67", 102408, "NZMIX displayv4", "第三方上传；格式及板卡兼容性未验证"),
         item("NZMIX_DIS_v318_stock.bin", "1e38af0528ecd3727ba160701afa93f089bee0ffbb3f7b97a86c382d15760cd5", 102408, "NZMIX 原厂包", "第三方上传；格式及板卡兼容性未验证"),
         item("TFT_Z019CYX25E8C8297_v341_blueEncrypt.bin", "6610f143cc2c11b0ede7815db923e775f0751aea42653995b7eb063c02583bfa", 1791280, "TFT Z019CYX25E8C8297 v341 原厂"),
-        item("TFT_Z019CYX25E8C8297_v341_power_panel_v17_blueEncrypt.bin", "5d0d1864988425474c3e712601915f7e7b07e0c43cdfce8267c58a31862a8310", 1796400, "MZMIX2024 TFT 电压·电流·功率 v17", "模拟测试通过；实车通信与电流精度未验证")
+        item("TFT_Z019CYX25E8C8297_v341_power_panel_v17_blueEncrypt.bin", "5d0d1864988425474c3e712601915f7e7b07e0c43cdfce8267c58a31862a8310", 1796400, "MZMIX2024 TFT 电压·电流·功率 v17", "模拟测试通过；实车通信与电流精度未验证"),
+        item("tft_2.5.15_firmware.bin", "e4fe099ca788b1b90da9910602695ac3bbfdcb0723e3e00ea5c1bb0b50cc4be2", 4116326, "通用 TFT v2.5.15 · 小米主题", "来源于用户提供的 OTA 包；属于通用 TFT 资源，实际板卡兼容性仍需验证")
     ]
 
-    static func item(named name: String) -> BundledFirmware? { all.first { $0.fileName == name } }
-    private static func item(_ name: String, _ hash: String, _ size: Int, _ label: String, _ note: String? = nil) -> BundledFirmware {
-        BundledFirmware(fileName: name, sha256: hash, size: size, displayName: label, note: note)
+    static func item(named name: String) -> ReleaseFirmware? { all.first { $0.fileName == name } }
+    private static func item(_ name: String, _ hash: String, _ size: Int, _ label: String, _ note: String? = nil) -> ReleaseFirmware {
+        ReleaseFirmware(fileName: name, sha256: hash, size: size, displayName: label, note: note)
     }
 }
 

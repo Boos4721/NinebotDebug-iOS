@@ -35,6 +35,10 @@ import zipfile
 root = pathlib.Path(sys.argv[1])
 output = pathlib.Path(sys.argv[2])
 payload = root / "Payload"
+firmware_paths = [path for path in payload.rglob("*")
+                  if path.suffix.lower() == ".bin" or path.name == "FirmwareAssets"]
+if firmware_paths:
+    raise SystemExit("Firmware must be distributed as Release assets, not inside the IPA")
 with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_STORED, allowZip64=True) as archive:
     for current, directories, files in os.walk(payload, followlinks=False):
         current_path = pathlib.Path(current)
@@ -66,5 +70,5 @@ with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_STORED, allowZip64=Tru
                 archive.writestr(info, path.read_bytes())
 PY
 
-unzip -Z1 "$OUTPUT_PATH" | rg -q '^Payload/NinebotDebug\.app/Info\.plist$'
+unzip -Z1 "$OUTPUT_PATH" | awk '$0 == "Payload/NinebotDebug.app/Info.plist" { found = 1 } END { exit !found }'
 printf 'Created unsigned re-signable IPA: %s\n' "$OUTPUT_PATH"

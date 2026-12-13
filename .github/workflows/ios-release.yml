@@ -13,13 +13,21 @@ jobs:
     runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate release automation and firmware assets
+        run: python3 -m unittest discover -s Tests -p 'test_*.py' -v
       - name: Build unsigned iOS IPA
         run: Scripts/package-unsigned-ipa.sh "$RUNNER_TEMP/NinebotDebug-iOS-unsigned.ipa"
       - name: Create SHA-256 checksum
         run: |
           IPA_PATH="$RUNNER_TEMP/NinebotDebug-iOS-unsigned.ipa"
           CHECKSUM_PATH="$RUNNER_TEMP/NinebotDebug-iOS-unsigned.ipa.sha256"
+          ASSET_COUNT=$(find FirmwareAssets -maxdepth 1 -type f -name '*.bin' | wc -l | tr -d '[:space:]')
+          test "$ASSET_COUNT" = 39
           shasum -a 256 "$IPA_PATH" | awk '{print $1 "  NinebotDebug-iOS-unsigned.ipa"}' > "$CHECKSUM_PATH"
+          (cd FirmwareAssets && shasum -a 256 *.bin) > "$RUNNER_TEMP/firmware-assets.sha256"
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -32,7 +40,8 @@ jobs:
           - Light, dark, and system appearance with a saved preference.
           - Generic TFT profile for manually imported, compatible BIN firmware.
           - Removed the upstream startup notice; iOS update metadata remains available.
-          - Includes 38 firmware assets with size and SHA-256 validation.
+          - Downloads firmware assets on demand from this release; assets are not bundled in the IPA. Downloads are checked against expected size and SHA-256.
+          - Provides direct GitHub and proxy download routes; gh-proxy.com is the default.
 
           The attached IPA is unsigned. Import it into AltStore or SideStore and sign it with your Apple account before installing.
 
@@ -41,5 +50,7 @@ jobs:
           gh release create "$GITHUB_REF_NAME" \
             "$RUNNER_TEMP/NinebotDebug-iOS-unsigned.ipa" \
             "$RUNNER_TEMP/NinebotDebug-iOS-unsigned.ipa.sha256" \
+            "$RUNNER_TEMP/firmware-assets.sha256" \
+            FirmwareAssets/*.bin \
             --title "NinebotDebug iOS ${GITHUB_REF_NAME#ios-v}" \
             --notes-file "$NOTES_PATH"

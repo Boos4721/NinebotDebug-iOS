@@ -21,6 +21,9 @@ struct DashboardView: View {
     @StateObject private var remote = RemoteConfigurationService()
     @State private var selectedProfile: NinebotModelProfile?
     @AppStorage("ninebot.theme.preference") private var themePreference = "system"
+    @AppStorage("ninebot.firmware.download-route") private var firmwareDownloadRoute = FirmwareDownloadRoute.default.rawValue
+    @State private var firmwareDownloadTask: Task<Void, Never>?
+    @State private var firmwareDownloadStatus: String?
     @State private var powerPeakThreshold = 50
     @State private var powerPeakEnabled = false
     @State private var throttleThreshold = 50
@@ -77,7 +80,7 @@ struct DashboardView: View {
                 .tabItem { Label("车辆", systemImage: "scooter") }
 
                 ScrollView {
-                    VStack(spacing: 18) { header; modelProfileCard; tftCard; disCard; footer }.padding(16)
+                    VStack(spacing: 18) { header; modelProfileCard; firmwareDownloadCard; tftCard; disCard; footer }.padding(16)
                 }
                 .tabItem { Label("固件", systemImage: "cpu") }
 
@@ -128,6 +131,9 @@ struct DashboardView: View {
             }
             .onChange(of: ble.identitySerial) { serial in
                 selectedProfile = NinebotModelProfile.suggested(for: serial)
+            }
+            .onChange(of: selectedProfile) { _ in
+                firmwareDownloadTask?.cancel()
             }
             .onChange(of: ble.powerPeakSample) { sample in
                 guard let settings = sample?.settings else { return }
@@ -227,6 +233,31 @@ struct DashboardView: View {
         }
     }
 
+    private var firmwareDownloadCard: some View {
+        Panel {
+            cardTitle("固件下载", subtitle: "按需从 GitHub Release 下载，校验后本机缓存", icon: "arrow.down.circle")
+            Picker("下载源", selection: $firmwareDownloadRoute) {
+                ForEach(FirmwareDownloadRoute.allCases) { route in
+                    Text(route.title).tag(route.rawValue)
+                }
+            }.pickerStyle(.menu).tint(Color.ninebotAccent)
+            Text("默认使用 gh-proxy.com；线路失败或校验不通过时，会自动尝试 GitHub 或默认代理。")
+                .font(.caption2).foregroundStyle(.primary.opacity(0.5))
+            if let firmwareDownloadStatus {
+                HStack(alignment: .center, spacing: 8) {
+                    if firmwareDownloadTask != nil { ProgressView().controlSize(.small) }
+                    Text(firmwareDownloadStatus).font(.caption).foregroundStyle(.primary.opacity(0.7)).fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    if firmwareDownloadTask != nil {
+                        Button("取消") { firmwareDownloadTask?.cancel() }.font(.caption)
+                    }
+                }
+            }
+            Link("查看固件 Release", destination: FirmwareAssetCatalog.releasePageURL)
+                .font(.caption.weight(.semibold))
+        }
+    }
+
     private var vehicleDiagnosticsCard: some View {
         VStack(spacing: 18) {
             Panel {
@@ -270,21 +301,21 @@ struct DashboardView: View {
 
     private var tftCard: some View {
         Panel {
-            cardTitle("TFT 仪表", subtitle: selectedProfile == .genericTFT ? "通用刷入 · 仅导入已核实的 BIN" : (selectedProfile.map { "\($0.rawValue) · \($0.tftFirmware.count) 个 TFT 固件" } ?? "先选车型，再加载匹配固件"), icon: "display")
+            cardTitle("TFT 仪表", subtitle: selectedProfile == .genericTFT ? "通用刷入 · 下载主题或导入 BIN" : (selectedProfile.map { "\($0.rawValue) · \($0.tftFirmware.count) 个 TFT 固件" } ?? "先选车型，再加载匹配固件"), icon: "display")
             if selectedProfile == .genericTFT {
-                Text("通用模式不会识别或验证仪表板卡。只导入与你的 TFT 硬件和协议匹配的固件；错误固件可能导致仪表无法启动。")
+                Text("通用资源包含 TFT 2.5.15 小米主题。通用模式不会自动验证板卡兼容性，使用前请核实仪表硬件和固件版本。")
                     .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
             }
             if let selectedProfile, !selectedProfile.tftFirmware.isEmpty {
                 Menu {
                     ForEach(selectedProfile.tftFirmware, id: \.self) { name in
-                        Button(name) { loadBundledFirmware(name, asTFT: true) }
+                        Button(FirmwareAssetCatalog.item(named: name)?.displayName ?? name) { loadReleaseFirmware(name, asTFT: true) }
                     }
-                } label: { Label("从所选车型加载 TFT 固件", systemImage: "chevron.down.circle") }.tint(Color.ninebotAccent)
+                } label: { Label("下载 / 加载 TFT 固件", systemImage: "arrow.down.circle") }.tint(Color.ninebotAccent).disabled(firmwareDownloadTask != nil || ble.isBusy)
             }
             HStack(spacing: 10) {
                 Button { ble.extractTFTFirmware() } label: { Label("提取仪表固件", systemImage: "square.and.arrow.down") }.buttonStyle(SecondaryButton())
-                Button { importingTFT = true; isImporting = true } label: { Label("导入 BIN", systemImage: "folder") }.buttonStyle(SecondaryButton())
+                Button { importingTFT = true; isImporting = true } label: { Label("导入 BIN", systemImage: "folder") }.buttonStyle(SecondaryButton()).disabled(firmwareDownloadTask != nil)
             }
             HStack {
                 Button { ble.readTFTWifiInfo() } label: { Label("读取 TFT Wi-Fi", systemImage: "wifi") }.buttonStyle(SecondaryButton()).disabled(!ble.authenticated || ble.isBusy)
@@ -309,7 +340,7 @@ struct DashboardView: View {
                 Spacer()
                 if firmwareData != nil { Button { exportCurrent() } label: { Image(systemName: "square.and.arrow.up") }.buttonStyle(SecondaryButton()) }
             }
-            if importedFirmwareIsEncrypted, let data = firmwareData {
+            if importedFirmwareIsEncrypted, let data = firmwareData, firmwareDownloadTask == nil {
                 HStack {
                     Button("TEA 解密") { decrypt(data, variant: .tea) }.buttonStyle(SecondaryButton())
                     Button("XTEA 解密") { decrypt(data, variant: .xtea) }.buttonStyle(SecondaryButton())
@@ -319,7 +350,7 @@ struct DashboardView: View {
                     importedFirmwareIsEncrypted = false
                     ble.status = "已将文件作为明文编辑版；刷写前请选择 TEA 或 XTEA 加密。"
                 }.buttonStyle(SecondaryButton())
-            } else if let data = firmwareData {
+            } else if let data = firmwareData, firmwareDownloadTask == nil {
                 HStack {
                     Button("TEA 加密刷写包") { encrypt(data, variant: .tea) }.buttonStyle(SecondaryButton())
                     Button("XTEA 加密刷写包") { encrypt(data, variant: .xtea) }.buttonStyle(SecondaryButton())
@@ -330,7 +361,7 @@ struct DashboardView: View {
                 HStack {
                     Button { confirmingTFT = true; useTFTWiFiOTA = false; confirmationStage = 0; showWriteAlert = true } label: { Label("BLE 刷写", systemImage: "antenna.radiowaves.left.and.right") }.buttonStyle(PrimaryButton())
                     Button { confirmingTFT = true; useTFTWiFiOTA = true; confirmationStage = 0; showWriteAlert = true } label: { Label("Wi-Fi 高速 OTA", systemImage: "wifi") }.buttonStyle(PrimaryButton()).disabled(ble.wifiInfo == nil)
-                }.disabled(!ble.authenticated || ble.isBusy)
+                }.disabled(!ble.authenticated || ble.isBusy || firmwareDownloadTask != nil)
                 if ble.isBusy { ProgressView(value: progress).tint(Color.ninebotAccent) }
                 if useTFTWiFiOTA && ble.wifiInfo != nil { Text("开始前先在 iPhone 设置中加入仪表热点；OTA 会通过 192.168.1.1:16868 执行。").font(.caption).foregroundStyle(.orange) }
                 if let eta = ble.estimatedRemaining { Text("预计剩余 \(Int(eta).formatted()) 秒").font(.caption.monospacedDigit()).foregroundStyle(Color.ninebotAccent) }
@@ -352,17 +383,17 @@ struct DashboardView: View {
             if let selectedProfile, !selectedProfile.disFirmware.isEmpty {
                 Menu {
                     ForEach(selectedProfile.disFirmware, id: \.self) { name in
-                        Button(name) { loadBundledFirmware(name, asTFT: false) }
+                        Button(FirmwareAssetCatalog.item(named: name)?.displayName ?? name) { loadReleaseFirmware(name, asTFT: false) }
                     }
-                } label: { Label("当前车型的内置 DIS 固件", systemImage: "chevron.down.circle").font(.caption.weight(.semibold)).foregroundStyle(Color.ninebotAccent) }
+                } label: { Label("下载 / 加载 DIS 固件", systemImage: "arrow.down.circle").font(.caption.weight(.semibold)).foregroundStyle(Color.ninebotAccent) }.disabled(firmwareDownloadTask != nil || ble.isBusy)
             } else { Text("先选择并核实车型配置，再加载推荐固件。").font(.caption).foregroundStyle(.orange) }
             HStack {
                 Text(disFirmwareName).font(.caption).foregroundStyle(.primary.opacity(0.7)).lineLimit(1)
                 Spacer()
-                Button { importingTFT = false; isImporting = true } label: { Label("导入 DIS BIN", systemImage: "folder") }.buttonStyle(SecondaryButton())
+                Button { importingTFT = false; isImporting = true } label: { Label("导入 DIS BIN", systemImage: "folder") }.buttonStyle(SecondaryButton()).disabled(firmwareDownloadTask != nil)
             }
             if disFirmwareData != nil {
-                Button { confirmingTFT = false; confirmationStage = 0; showWriteAlert = true } label: { Label("刷写 DIS 固件", systemImage: "arrow.triangle.2.circlepath") }.buttonStyle(PrimaryButton()).disabled(!ble.authenticated || ble.isBusy)
+                Button { confirmingTFT = false; confirmationStage = 0; showWriteAlert = true } label: { Label("刷写 DIS 固件", systemImage: "arrow.triangle.2.circlepath") }.buttonStyle(PrimaryButton()).disabled(!ble.authenticated || ble.isBusy || firmwareDownloadTask != nil)
             }
             if let disFirmwareNote { Text(disFirmwareNote).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
             Text("推荐资源会在加载时核对 SHA-256；刷写前仍须确认目标车型和板卡版本。完整实时读值诊断界面尚未移植。")
@@ -542,19 +573,36 @@ struct DashboardView: View {
         exportCurrent()
     }
 
-    private func loadBundledFirmware(_ filename: String, asTFT: Bool) {
+    private func loadReleaseFirmware(_ filename: String, asTFT: Bool) {
+        guard firmwareDownloadTask == nil, !ble.isBusy else { return }
         guard let asset = FirmwareAssetCatalog.item(named: filename) else {
             ble.status = "固件未登记于带校验值的清单：\(filename)"; return
         }
-        do {
-            let data = try asset.load()
-            if asTFT {
-                firmwareData = data; firmwareName = filename; rawBackupData = data; rawBackupName = filename + ".original"; importedFirmwareIsEncrypted = filename.contains("blueEncrypt"); firmwareNote = asset.note
-            } else {
-                disFirmwareData = data; disFirmwareName = asset.displayName + " · " + filename; disFirmwareNote = asset.note
+        let route = FirmwareDownloadRoute(rawValue: firmwareDownloadRoute) ?? .default
+        let profile = selectedProfile
+        firmwareDownloadStatus = "正在检查 \(asset.displayName) 的本地缓存…"
+        firmwareDownloadTask = Task { @MainActor in
+            defer { firmwareDownloadTask = nil }
+            do {
+                let result = try await FirmwareReleaseDownloader.shared.download(asset, preferredRoute: route) { status in
+                    firmwareDownloadStatus = status
+                }
+                try Task.checkCancellation()
+                guard selectedProfile == profile else { return }
+                if asTFT {
+                    firmwareData = result.data; firmwareName = filename; rawBackupData = result.data; rawBackupName = filename + ".original"; importedFirmwareIsEncrypted = filename.contains("blueEncrypt"); firmwareNote = asset.note
+                } else {
+                    disFirmwareData = result.data; disFirmwareName = asset.displayName + " · " + filename; disFirmwareNote = asset.note
+                }
+                firmwareDownloadStatus = "已加载 \(asset.displayName) · \(result.source) · SHA-256 OK"
+                ble.status = firmwareDownloadStatus ?? "固件已校验并加载"
+            } catch is CancellationError {
+                firmwareDownloadStatus = "下载已取消"
+            } catch {
+                firmwareDownloadStatus = error.localizedDescription
+                ble.status = error.localizedDescription
             }
-            ble.status = "已加载并核验 \(asset.displayName) · SHA-256 OK"
-        } catch { ble.status = error.localizedDescription }
+        }
     }
 
     private func exportCurrent() {

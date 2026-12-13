@@ -1,0 +1,40 @@
+name: Sync Upstream Releases
+
+on:
+  schedule:
+    - cron: '37 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Upstream tag to sync (empty syncs all published releases)
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-upstream-releases
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test release synchronization
+        run: python3 -m unittest discover -s Tests -p 'test_*.py' -v
+      - name: Mirror upstream release notes and assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTREAM_REPOSITORY: EVWD1337/NinebotDebug
+          TARGET_REPOSITORY: ${{ github.repository }}
+          TARGET_COMMIT: ${{ github.sha }}
+          UPSTREAM_TAG: ${{ inputs.tag }}
+        run: python3 Scripts/sync-upstream-releases.py
