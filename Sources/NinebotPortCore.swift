@@ -353,4 +353,4 @@ enum ThrottleLightingProtocol {
 
 private func u16(_ data: Data, _ offset: Int) -> UInt16 { UInt16(data[offset]) | UInt16(data[offset + 1]) << 8 }
 private func u32(_ data: Data, _ offset: Int) -> UInt32 { UInt32(data[offset]) | UInt32(data[offset + 1]) << 8 | UInt32(data[offset + 2]) << 16 | UInt32(data[offset + 3]) << 24 }
-private extension Digest { var hexString: String { map { String(format: "%02x", $0) }.joined() } }
+extension Digest { var hexString: String { map { String(format: "%02x", $0) }.joined() } }

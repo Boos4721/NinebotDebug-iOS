@@ -786,6 +786,119 @@ final class AppUpdateTests: XCTestCase {
     }
 }
 
+final class FirmwareCacheTests: XCTestCase {
+    private let bytes = Data("release firmware".utf8)
+    private let digest = "525b592022adbd420f11ea18051decba4165fec521fc95e029859fb180229551"
+
+    private func withCache(_ body: (FirmwareReleaseDownloader, URL, URL) async throws -> Void) async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let cache = folder.appendingPathComponent("cache")
+        let original = folder.appendingPathComponent("仪表.BIN")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try bytes.write(to: original)
+        try await body(FirmwareReleaseDownloader(cacheDirectory: cache), cache, original)
+    }
+
+    func testImportsSurviveRestartAndGroupIdenticalBytesByKind() async throws {
+        try await withCache { store, folder, source in
+            let empty = try await store.cacheEntries(manifest: .emptyForTesting, profile: nil)
+            XCTAssertTrue(empty.isEmpty)
+            for kind: FirmwareKind in [.tft, .tft, .dis] {
+                let result = try await store.importBIN(from: source, kind: kind)
+                XCTAssertEqual(result.data, self.bytes)
+                XCTAssertTrue(result.source.contains("已缓存"))
+            }
+            try Data([1, 2, 3]).write(to: source)
+            _ = try await store.importBIN(from: source, kind: .tft)
+            try FileManager.default.removeItem(at: source)
+            let reopened = FirmwareReleaseDownloader(cacheDirectory: folder)
+            let files = try await reopened.cacheEntries(manifest: .emptyForTesting, profile: nil)
+            XCTAssertEqual(files.count, 3)
+            XCTAssertTrue(files.allSatisfy { $0.fileName == "仪表.BIN" && $0.isImport && $0.canLoad(for: nil) })
+            XCTAssertEqual(files.reduce(0) { $0 + $1.size }, self.bytes.count * 2 + 3)
+            let dis = try XCTUnwrap(files.first { $0.kind == .dis })
+            let data = try await reopened.cachedData(for: dis)
+            XCTAssertEqual(data, self.bytes)
+            XCTAssertEqual(dis.sha256, self.digest)
+            try await reopened.removeCached(dis)
+            let remaining = try await reopened.cacheEntries(manifest: .emptyForTesting, profile: nil)
+            XCTAssertEqual(remaining.map(\.kind), [.tft, .tft])
+        }
+    }
+
+    func testLegacyDownloadChoosesProfileAliasAndAllowsExportAfterRemovalFromManifest() async throws {
+        try await withCache { store, folder, _ in
+            let aliases = [NinebotModelProfile.mz3, .genericTFT].map { model in
+                ReleaseFirmware(fileName: model.rawValue + ".bin", sha256: self.digest, size: self.bytes.count,
+                                displayName: model.rawValue, note: "note", profiles: [model.rawValue], isEncrypted: true)
+            }
+            let manifest = FirmwareManifest(revision: "test", firmware: aliases, configuration: .init(iosUpdate: nil))
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try self.bytes.write(to: folder.appendingPathComponent(self.digest + ".bin"))
+            let files = try await store.cacheEntries(manifest: manifest, profile: .genericTFT)
+            XCTAssertEqual(files.count, 1)
+            let entry = try XCTUnwrap(files.first)
+            XCTAssertFalse(entry.isImport)
+            XCTAssertTrue(entry.canLoad(for: .genericTFT))
+            XCTAssertFalse(entry.canLoad(for: .mmax2))
+            XCTAssertFalse(entry.canLoad(for: nil))
+            XCTAssertEqual(entry.asset, aliases[1])
+            let detached = try await store.cacheEntries(manifest: .emptyForTesting, profile: nil)
+            let orphan = try XCTUnwrap(detached.first)
+            XCTAssertFalse(orphan.canLoad(for: .genericTFT))
+            let data = try await store.cachedData(for: orphan)
+            XCTAssertEqual(data, self.bytes)
+        }
+    }
+
+    func testCorruptAndMissingEntriesFailBeforeLoadingOrExport() async throws {
+        try await withCache { store, folder, source in
+            _ = try await store.importBIN(from: source, kind: .tft)
+            let files = try await store.cacheEntries(manifest: .emptyForTesting, profile: nil)
+            let file = try XCTUnwrap(files.first)
+            let url = folder.appendingPathComponent(file.id)
+            for invalid in [Data(repeating: 0, count: self.bytes.count), Data()] {
+                try invalid.write(to: url)
+                do { _ = try await store.cachedData(for: file); XCTFail("Accepted a corrupt BIN") }
+                catch { XCTAssertTrue(error is NinebotError) }
+            }
+            try await store.removeCached(file)
+            do { _ = try await store.cachedData(for: file); XCTFail("Accepted a missing BIN") }
+            catch { XCTAssertFalse(FileManager.default.fileExists(atPath: url.path)) }
+            XCTAssertEqual(try Data(contentsOf: source), self.bytes)
+        }
+    }
+
+    func testClearPreservesOriginalUnrelatedFilesAndSymlinks() async throws {
+        try await withCache { store, folder, source in
+            _ = try await store.importBIN(from: source, kind: .tft)
+            let backup = folder.appendingPathComponent("my-backup.bin")
+            let link = folder.appendingPathComponent(self.digest + ".bin")
+            try self.bytes.write(to: backup)
+            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: source)
+            try await store.clearCache()
+            let files = try await store.cacheEntries(manifest: .emptyForTesting, profile: nil)
+            XCTAssertTrue(files.isEmpty)
+            for url in [backup, source, link] { XCTAssertEqual(try Data(contentsOf: url), self.bytes) }
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path).count, 2)
+        }
+    }
+
+    func testUnwritableCacheStillImportsOriginalData() async throws {
+        try await withCache { store, folder, source in
+            try Data([0]).write(to: folder)
+            let result = try await store.importBIN(from: source, kind: .dis)
+            XCTAssertEqual(result.data, self.bytes)
+            XCTAssertTrue(result.source.contains("未能保存缓存"))
+        }
+    }
+}
+
+private extension FirmwareManifest {
+    static var emptyForTesting: Self { Self(revision: "test", firmware: [], configuration: .init(iosUpdate: nil)) }
+}
+
 private final class FirmwareDownloadURLProtocol: URLProtocol {
     private static let lock = NSLock()
     private static var replies: [Result<(Int, Data), Error>] = []

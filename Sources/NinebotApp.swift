@@ -20,31 +20,6 @@ enum FirmwareFileTypes {
     static let binary = UTType(importedAs: "com.reawork.ninebot-firmware-binary", conformingTo: .data)
 }
 
-enum FirmwareFileReader {
-    static func readBIN(from url: URL) throws -> Data {
-        guard url.pathExtension.caseInsensitiveCompare("bin") == .orderedSame else {
-            throw NinebotError.firmware("请选择 .bin 固件文件")
-        }
-
-        let hasSecurityScope = url.startAccessingSecurityScopedResource()
-        defer { if hasSecurityScope { url.stopAccessingSecurityScopedResource() } }
-
-        let coordinator = NSFileCoordinator()
-        var coordinationError: NSError?
-        var readError: Error?
-        var data: Data?
-        coordinator.coordinate(readingItemAt: url, options: [], error: &coordinationError) { coordinatedURL in
-            do { data = try Data(contentsOf: coordinatedURL) }
-            catch { readError = error }
-        }
-        if let readError { throw NinebotError.firmware("读取固件文件失败：\(readError.localizedDescription)") }
-        if let coordinationError { throw NinebotError.firmware("文件 App 无法提供此固件：\(coordinationError.localizedDescription)") }
-        guard let data else { throw NinebotError.firmware("文件 App 未能提供固件内容") }
-        guard !data.isEmpty else { throw NinebotError.firmware("选择的固件文件为空") }
-        return data
-    }
-}
-
 struct FirmwareDocumentPicker: UIViewControllerRepresentable {
     // Some file providers report BIN files using a dynamic UTI unrelated to public.data.
     // Accept file items here and validate the extension and bytes after selection.
@@ -96,6 +71,7 @@ struct DashboardView: View {
     @AppStorage("ninebot.firmware.download-route") private var firmwareDownloadRoute = FirmwareDownloadRoute.default.rawValue
     @State private var firmwareDownloadTask: Task<Void, Never>?
     @State private var firmwareDownloadStatus: String?
+    @State private var showingFirmwareCache = false
     @State private var powerPeakThreshold = 50
     @State private var powerPeakEnabled = false
     @State private var throttleThreshold = 50
@@ -235,6 +211,16 @@ struct DashboardView: View {
         .sheet(isPresented: $showingTFTEmulator) {
             TFTEmulatorView(firmware: firmwareData, name: firmwareName)
         }
+        .sheet(isPresented: $showingFirmwareCache) {
+            FirmwareCacheView(manifest: firmwareCatalog.manifest, profile: selectedProfile) { entry, data in
+                guard let kind = entry.kind, entry.canLoad(for: selectedProfile), !ble.isBusy, firmwareDownloadTask == nil else {
+                    throw NinebotError.firmware("请先核对车型，并等待当前操作结束")
+                }
+                loadFirmware(data, fileName: entry.fileName, kind: kind, asset: entry.asset)
+                firmwareDownloadStatus = "已加载 \(entry.fileName) · 本地缓存 · SHA-256 OK"
+                ble.status = firmwareDownloadStatus ?? "固件已加载"
+            }
+        }
         .sheet(isPresented: $isImporting) {
             FirmwareDocumentPicker(onCompletion: { result in
                 isImporting = false
@@ -344,8 +330,13 @@ struct DashboardView: View {
                     }
                 }
             }
-            Link("查看仓库固件目录", destination: FirmwareAssetCatalog.repositoryPageURL)
-                .font(.caption.weight(.semibold))
+            HStack {
+                Button { showingFirmwareCache = true } label: {
+                    Label("管理缓存", systemImage: "internaldrive")
+                }.buttonStyle(SecondaryButton()).disabled(firmwareDownloadTask != nil || ble.isBusy)
+                Link("查看仓库固件目录", destination: FirmwareAssetCatalog.repositoryPageURL)
+                    .font(.caption.weight(.semibold))
+            }
         }
     }
 
@@ -400,13 +391,13 @@ struct DashboardView: View {
             if let selectedProfile, !firmwareCatalog.manifest.items(for: selectedProfile, kind: .tft).isEmpty {
                 Menu {
                     ForEach(firmwareCatalog.manifest.items(for: selectedProfile, kind: .tft)) { asset in
-                        Button(asset.displayName) { loadReleaseFirmware(asset.fileName, asTFT: true) }
+                        Button(asset.displayName) { loadReleaseFirmware(asset.fileName) }
                     }
                 } label: { Label("下载 / 加载 TFT 固件", systemImage: "arrow.down.circle") }.tint(Color.ninebotAccent).disabled(firmwareDownloadTask != nil || ble.isBusy)
             }
             HStack(spacing: 10) {
                 Button { ble.extractTFTFirmware() } label: { Label("提取仪表固件", systemImage: "square.and.arrow.down") }.buttonStyle(SecondaryButton())
-                Button { importingTFT = true; isImporting = true } label: { Label("导入 BIN", systemImage: "folder") }.buttonStyle(SecondaryButton()).disabled(firmwareDownloadTask != nil)
+                Button { importingTFT = true; isImporting = true } label: { Label("导入 BIN", systemImage: "folder") }.buttonStyle(SecondaryButton()).disabled(firmwareDownloadTask != nil || ble.isBusy)
             }
             HStack {
                 Button { ble.readTFTWifiInfo() } label: { Label("读取 TFT Wi-Fi", systemImage: "wifi") }.buttonStyle(SecondaryButton()).disabled(!ble.authenticated || ble.isBusy)
@@ -479,14 +470,14 @@ struct DashboardView: View {
             if let selectedProfile, !firmwareCatalog.manifest.items(for: selectedProfile, kind: .dis).isEmpty {
                 Menu {
                     ForEach(firmwareCatalog.manifest.items(for: selectedProfile, kind: .dis)) { asset in
-                        Button(asset.displayName) { loadReleaseFirmware(asset.fileName, asTFT: false) }
+                        Button(asset.displayName) { loadReleaseFirmware(asset.fileName) }
                     }
                 } label: { Label("下载 / 加载 DIS 固件", systemImage: "arrow.down.circle").font(.caption.weight(.semibold)).foregroundStyle(Color.ninebotAccent) }.disabled(firmwareDownloadTask != nil || ble.isBusy)
             } else { Text("先选择并核实车型配置，再加载推荐固件。").font(.caption).foregroundStyle(.orange) }
             HStack {
                 Text(disFirmwareName).font(.caption).foregroundStyle(.primary.opacity(0.7)).lineLimit(1)
                 Spacer()
-                Button { importingTFT = false; isImporting = true } label: { Label("导入 DIS BIN", systemImage: "folder") }.buttonStyle(SecondaryButton()).disabled(firmwareDownloadTask != nil)
+                Button { importingTFT = false; isImporting = true } label: { Label("导入 DIS BIN", systemImage: "folder") }.buttonStyle(SecondaryButton()).disabled(firmwareDownloadTask != nil || ble.isBusy)
             }
             if disFirmwareData != nil {
                 Button { confirmingTFT = false; confirmationStage = 0; showWriteAlert = true } label: { Label("刷写 DIS 固件", systemImage: "arrow.triangle.2.circlepath") }.buttonStyle(PrimaryButton()).disabled(!ble.authenticated || ble.isBusy || firmwareDownloadTask != nil)
@@ -655,14 +646,43 @@ struct DashboardView: View {
     }
 
     private func importFirmware(_ result: Result<[URL], Error>) {
-        do {
-            guard let url = try result.get().first else { return }
-            let data = try FirmwareFileReader.readBIN(from: url)
-            if importingTFT { firmwareData = data; firmwareName = url.lastPathComponent; rawBackupData = data; rawBackupName = url.lastPathComponent + ".original"; importedFirmwareIsEncrypted = true }
-            else { disFirmwareData = data; disFirmwareName = url.lastPathComponent; disFirmwareNote = nil }
-            if importingTFT { firmwareNote = nil }
-            ble.status = "固件已导入 · \(data.count) bytes · SHA-256 \(SHA256.hash(data: data).hexString)"
-        } catch { ble.status = "导入失败：\(error.localizedDescription)" }
+        guard firmwareDownloadTask == nil, !ble.isBusy, !showingFirmwareCache else {
+            ble.status = "请结束当前操作后重新导入"
+            return
+        }
+        let kind: FirmwareKind = importingTFT ? .tft : .dis
+        firmwareDownloadStatus = "正在导入固件…"
+        firmwareDownloadTask = Task { @MainActor in
+            defer { firmwareDownloadTask = nil }
+            do {
+                guard let url = try result.get().first else { throw CancellationError() }
+                let imported = try await FirmwareReleaseDownloader.shared.importBIN(from: url, kind: kind)
+                try Task.checkCancellation()
+                loadFirmware(imported.data, fileName: url.lastPathComponent, kind: kind)
+                firmwareDownloadStatus = "已导入 \(url.lastPathComponent) · \(imported.source)"
+            } catch is CancellationError {
+                firmwareDownloadStatus = "导入已取消"
+            } catch {
+                firmwareDownloadStatus = "导入失败：\(error.localizedDescription)"
+            }
+            if let firmwareDownloadStatus { ble.status = firmwareDownloadStatus }
+        }
+    }
+
+    private func loadFirmware(_ data: Data, fileName: String, kind: FirmwareKind, asset: ReleaseFirmware? = nil) {
+        switch kind {
+        case .tft:
+            firmwareData = data
+            firmwareName = fileName
+            rawBackupData = data
+            rawBackupName = fileName + ".original"
+            importedFirmwareIsEncrypted = asset?.isEncrypted ?? !data.starts(with: "D2X5".utf8)
+            firmwareNote = asset?.note
+        case .dis:
+            disFirmwareData = data
+            disFirmwareName = asset.map { $0.displayName + " · " + fileName } ?? fileName
+            disFirmwareNote = asset?.note
+        }
     }
 
     private func decrypt(_ data: Data, variant: NinebotTEAVariant) {
@@ -685,7 +705,7 @@ struct DashboardView: View {
         exportCurrent()
     }
 
-    private func loadReleaseFirmware(_ filename: String, asTFT: Bool) {
+    private func loadReleaseFirmware(_ filename: String) {
         guard firmwareDownloadTask == nil, !ble.isBusy else { return }
         guard let asset = firmwareCatalog.manifest.item(named: filename) else {
             ble.status = "固件未登记于带校验值的清单：\(filename)"; return
@@ -701,11 +721,7 @@ struct DashboardView: View {
                 }
                 try Task.checkCancellation()
                 guard selectedProfile == profile else { return }
-                if asTFT {
-                    firmwareData = result.data; firmwareName = filename; rawBackupData = result.data; rawBackupName = filename + ".original"; importedFirmwareIsEncrypted = asset.isEncrypted; firmwareNote = asset.note
-                } else {
-                    disFirmwareData = result.data; disFirmwareName = asset.displayName + " · " + filename; disFirmwareNote = asset.note
-                }
+                loadFirmware(result.data, fileName: filename, kind: asset.kind, asset: asset)
                 firmwareDownloadStatus = "已加载 \(asset.displayName) · \(result.source) · SHA-256 OK"
                 ble.status = firmwareDownloadStatus ?? "固件已校验并加载"
             } catch is CancellationError {
@@ -720,6 +736,145 @@ struct DashboardView: View {
     private func exportCurrent() {
         guard let firmwareData else { return }
         exportDocument = FirmwareDocument(data: firmwareData); exportName = firmwareName; showExport = true
+    }
+}
+
+private struct FirmwareCacheView: View {
+    let manifest: FirmwareManifest
+    let profile: NinebotModelProfile?
+    let onLoad: (FirmwareCacheEntry, Data) throws -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var entries: [FirmwareCacheEntry] = []
+    @State private var isBusy = false
+    @State private var message: String?
+    @State private var deleting: FirmwareCacheEntry?
+    @State private var confirmingDeletion = false
+    @State private var exportDocument: FirmwareDocument?
+    @State private var exportName = ""
+    @State private var showingExport = false
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    LabeledContent("\(entries.count) 个固件", value: sizeLabel(entries.reduce(0) { $0 + $1.size }))
+                    if entries.isEmpty && !isBusy {
+                        Text("下载或导入 BIN 后，可在这里离线加载和导出。")
+                            .foregroundStyle(.secondary)
+                    }
+                } footer: {
+                    Text("系统可能清理缓存。请另存重要文件。加载只替换固件页的当前文件，不会写入车辆。")
+                }
+                cacheSection("导入的固件", entries.filter(\.isImport))
+                cacheSection("下载的固件", entries.filter { !$0.isImport })
+                if !entries.isEmpty {
+                    Button("清空全部固件缓存", role: .destructive) {
+                        deleting = nil
+                        confirmingDeletion = true
+                    }
+                }
+            }
+            .disabled(isBusy)
+            .navigationTitle("固件缓存")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("完成") { dismiss() }.disabled(isBusy) }
+                ToolbarItem(placement: .primaryAction) { if isBusy { ProgressView() } }
+            }
+            .interactiveDismissDisabled(isBusy)
+            .task(id: profile) { await refresh() }
+            .alert(deleting == nil ? "清空全部固件缓存？" : "删除这份缓存？", isPresented: $confirmingDeletion) {
+                Button("取消", role: .cancel) {}
+                Button(deleting == nil ? "全部清空" : "删除", role: .destructive) {
+                    let entry = deleting
+                    Task { await remove(entry) }
+                }
+            } message: {
+                Text("\(deleting?.fileName ?? "共 \(entries.count) 个下载和导入的固件")\n只删除缓存副本，原文件、已导出的备份和当前加载的内容会保留。")
+            }
+            .alert("固件缓存", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
+                Button("好", role: .cancel) {}
+            } message: { Text(message ?? "") }
+            .fileExporter(isPresented: $showingExport, document: exportDocument, contentType: FirmwareFileTypes.binary,
+                          defaultFilename: exportName) { result in
+                exportDocument = nil
+                if case .failure(let error) = result, (error as? CocoaError)?.code != .userCancelled {
+                    message = "导出失败：\(error.localizedDescription)"
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func cacheSection(_ title: String, _ files: [FirmwareCacheEntry]) -> some View {
+        if !files.isEmpty {
+            Section(title) {
+                ForEach(files) { entry in
+                    VStack(alignment: .leading, spacing: 7) {
+                        Text(entry.fileName).font(.subheadline.weight(.semibold))
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text("\(entry.kind?.rawValue.uppercased() ?? "未知类型") · \(sizeLabel(entry.size)) · \(entry.date.formatted(date: .abbreviated, time: .shortened))")
+                            .font(.caption).foregroundStyle(.secondary)
+                        Text("SHA-256 \(entry.sha256.prefix(16))…").font(.caption2.monospaced()).foregroundStyle(.secondary)
+                        if !entry.canLoad(for: profile) {
+                            Text(entry.asset.map { "请先选择适用车型 · " + $0.profiles.joined(separator: "、") } ?? "清单中没有这份固件，仅可导出或删除。")
+                                .font(.caption).foregroundStyle(.orange)
+                        }
+                        HStack(spacing: 24) {
+                            Button("加载") { Task { await read(entry, export: false) } }
+                                .disabled(!entry.canLoad(for: profile))
+                            Button("导出 BIN") { Task { await read(entry, export: true) } }
+                            Spacer()
+                            Button("删除", role: .destructive) {
+                                deleting = entry
+                                confirmingDeletion = true
+                            }
+                        }.buttonStyle(.borderless).font(.subheadline).padding(.top, 4)
+                    }.padding(.vertical, 4)
+                }
+            }
+        }
+    }
+
+    private func sizeLabel(_ bytes: Int) -> String {
+        ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
+    }
+
+    private func refresh() async {
+        do {
+            let items = try await FirmwareReleaseDownloader.shared.cacheEntries(manifest: manifest, profile: profile)
+            if !Task.isCancelled { entries = items }
+        } catch { message = error.localizedDescription }
+    }
+
+    private func read(_ entry: FirmwareCacheEntry, export: Bool) async {
+        guard !isBusy else { return }
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            let data = try await FirmwareReleaseDownloader.shared.cachedData(for: entry)
+            if export {
+                exportName = entry.fileName
+                exportDocument = FirmwareDocument(data: data)
+                showingExport = true
+            } else {
+                try onLoad(entry, data)
+                dismiss()
+            }
+        } catch {
+            message = error.localizedDescription
+            await refresh()
+        }
+    }
+
+    private func remove(_ entry: FirmwareCacheEntry?) async {
+        guard !isBusy else { return }
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            if let entry { try await FirmwareReleaseDownloader.shared.removeCached(entry) }
+            else { try await FirmwareReleaseDownloader.shared.clearCache() }
+        } catch { message = "删除失败：\(error.localizedDescription)" }
+        await refresh()
     }
 }
 
@@ -785,5 +940,3 @@ private struct RGBPreset: Identifiable {
     let bytes: Data
     var id: String { name }
 }
-
-private extension Digest { var hexString: String { self.map { String(format: "%02x", $0) }.joined() } }

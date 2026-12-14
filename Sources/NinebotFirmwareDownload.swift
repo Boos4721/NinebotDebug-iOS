@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import CryptoKit
 
 struct FirmwareManifest: Equatable {
     let revision: String
@@ -184,6 +185,92 @@ struct FirmwareDownloadResult {
     let source: String
 }
 
+enum FirmwareFileReader {
+    static func readBIN(from url: URL) throws -> Data {
+        guard url.pathExtension.caseInsensitiveCompare("bin") == .orderedSame else {
+            throw NinebotError.firmware("请选择 .bin 固件文件")
+        }
+
+        let hasSecurityScope = url.startAccessingSecurityScopedResource()
+        defer { if hasSecurityScope { url.stopAccessingSecurityScopedResource() } }
+
+        let coordinator = NSFileCoordinator()
+        var coordinationError: NSError?
+        var readError: Error?
+        var data: Data?
+        coordinator.coordinate(readingItemAt: url, options: [], error: &coordinationError) { coordinatedURL in
+            do { data = try Data(contentsOf: coordinatedURL) }
+            catch { readError = error }
+        }
+        if let readError { throw NinebotError.firmware("读取固件文件失败：\(readError.localizedDescription)") }
+        if let coordinationError { throw NinebotError.firmware("文件 App 无法提供此固件：\(coordinationError.localizedDescription)") }
+        guard let data else { throw NinebotError.firmware("文件 App 未能提供固件内容") }
+        guard !data.isEmpty else { throw NinebotError.firmware("选择的固件文件为空") }
+        return data
+    }
+}
+
+struct FirmwareCacheEntry: Identifiable, Equatable {
+    let sha256: String
+    let fileName: String
+    let size: Int
+    let date: Date
+    let importedKind: FirmwareKind?
+    let asset: ReleaseFirmware?
+
+    var id: String { Self.storageName(sha256: sha256, importedKind: importedKind) }
+    var kind: FirmwareKind? { importedKind ?? asset?.kind }
+    var isImport: Bool { importedKind != nil }
+
+    func canLoad(for profile: NinebotModelProfile?) -> Bool {
+        if isImport { return true }
+        guard let profile, let asset else { return false }
+        return asset.profiles.contains(profile.rawValue)
+    }
+
+    // Keep the original <sha256>.bin layout for downloads. User filenames are display metadata only.
+    fileprivate static func storageName(sha256: String, importedKind: FirmwareKind?) -> String {
+        let prefix = importedKind.map { "import-\($0.rawValue)-" } ?? ""
+        return prefix + sha256 + ".bin"
+    }
+
+    fileprivate static func validName(_ name: String) -> Bool {
+        name.lowercased().hasSuffix(".bin") && name.utf8.count <= 1024 && !name.contains("/") && !name.contains("\\")
+            && name.rangeOfCharacter(from: .controlCharacters) == nil
+    }
+
+    fileprivate init?(url: URL, catalog: [String: [ReleaseFirmware]], profile: NinebotModelProfile?) throws {
+        guard url.pathExtension == "bin" else { return nil }
+        let parts = url.deletingPathExtension().lastPathComponent.split(separator: "-", omittingEmptySubsequences: false)
+        guard let digest = parts.last, digest.utf8.count == 64,
+              digest.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return nil }
+        if parts.count == 1 { importedKind = nil }
+        else if parts.count == 3, parts[0] == "import", let kind = FirmwareKind(rawValue: String(parts[1])) { importedKind = kind }
+        else { return nil }
+
+        let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .contentModificationDateKey, .fileSizeKey])
+        guard values.isRegularFile == true, values.isSymbolicLink != true, let length = values.fileSize else { return nil }
+        size = length
+        date = values.contentModificationDate ?? .distantPast
+        sha256 = String(digest)
+        let savedName = Self.savedName(for: url)
+        // One BIN can be listed for several models under different names.
+        let aliases = importedKind == nil ? catalog[sha256] ?? [] : []
+        let matching = profile.map { model in aliases.filter { $0.profiles.contains(model.rawValue) } } ?? []
+        let candidates = matching.isEmpty ? aliases : matching
+        asset = candidates.first { $0.fileName == savedName } ?? candidates.first
+        fileName = asset?.fileName ?? savedName ?? url.lastPathComponent
+    }
+
+    private static func savedName(for url: URL) -> String? {
+        let metadata = url.appendingPathExtension("name")
+        guard let info = try? metadata.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+              info.isRegularFile == true, info.isSymbolicLink != true, let size = info.fileSize, size <= 1024,
+              let name = try? String(contentsOf: metadata, encoding: .utf8), validName(name) else { return nil }
+        return name
+    }
+}
+
 actor FirmwareReleaseDownloader {
     static let shared = FirmwareReleaseDownloader()
 
@@ -203,8 +290,6 @@ actor FirmwareReleaseDownloader {
         if let data = try? Data(contentsOf: cacheURL), (try? firmware.validate(data)) != nil {
             return FirmwareDownloadResult(data: data, source: "本地缓存")
         }
-        try? FileManager.default.removeItem(at: cacheURL)
-
         var failures: [String] = []
         var attemptedURLs = Set<URL>()
         for route in [preferredRoute, preferredRoute.fallback] {
@@ -236,6 +321,7 @@ actor FirmwareReleaseDownloader {
             do {
                 try FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
                 try data.write(to: cacheURL, options: .atomic)
+                try? firmware.fileName.write(to: cacheURL.appendingPathExtension("name"), atomically: true, encoding: .utf8)
                 return FirmwareDownloadResult(data: data, source: route.title)
             } catch {
                 return FirmwareDownloadResult(data: data, source: route.title + "（本次未能保存缓存）")
@@ -244,8 +330,71 @@ actor FirmwareReleaseDownloader {
         throw NinebotError.firmware("固件下载失败。" + failures.joined(separator: "；"))
     }
 
+    func importBIN(from url: URL, kind: FirmwareKind) throws -> FirmwareDownloadResult {
+        try Task.checkCancellation()
+        let data = try FirmwareFileReader.readBIN(from: url)
+        try Task.checkCancellation()
+        do {
+            let digest = try cacheImport(data, fileName: url.lastPathComponent, kind: kind)
+            return FirmwareDownloadResult(data: data, source: "已缓存 · SHA-256 \(digest.prefix(12))…")
+        } catch {
+            return FirmwareDownloadResult(data: data, source: "本次未能保存缓存，请保留源文件")
+        }
+    }
+
+    private func cacheImport(_ data: Data, fileName: String, kind: FirmwareKind) throws -> String {
+        guard FirmwareCacheEntry.validName(fileName), !data.isEmpty, data.count <= 64 * 1024 * 1024 else {
+            throw NinebotError.firmware("缓存仅支持不超过 64 MiB 的非空 BIN 文件")
+        }
+        let digest = SHA256.hash(data: data).hexString
+        let url = cacheDirectory.appendingPathComponent(FirmwareCacheEntry.storageName(sha256: digest, importedKind: kind))
+        try FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
+        try data.write(to: url, options: .atomic)
+        try fileName.write(to: url.appendingPathExtension("name"), atomically: true, encoding: .utf8)
+        return digest
+    }
+
+    func cacheEntries(manifest: FirmwareManifest, profile: NinebotModelProfile?) throws -> [FirmwareCacheEntry] {
+        guard FileManager.default.fileExists(atPath: cacheDirectory.path) else { return [] }
+        let catalog = Dictionary(grouping: manifest.firmware, by: \.sha256)
+        let files = try FileManager.default.contentsOfDirectory(at: cacheDirectory, includingPropertiesForKeys: [
+            .isRegularFileKey, .isSymbolicLinkKey, .contentModificationDateKey, .fileSizeKey
+        ])
+        return try files.compactMap { try FirmwareCacheEntry(url: $0, catalog: catalog, profile: profile) }
+            .sorted { $0.date == $1.date ? $0.id < $1.id : $0.date > $1.date }
+    }
+
+    func cachedData(for entry: FirmwareCacheEntry) throws -> Data {
+        let url = cacheDirectory.appendingPathComponent(entry.id)
+        let info = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+        guard info.isRegularFile == true, info.isSymbolicLink != true, info.fileSize == entry.size,
+              entry.size > 0, entry.size <= 64 * 1024 * 1024, (entry.asset?.size ?? entry.size) == entry.size else {
+            throw NinebotError.firmware("缓存文件大小异常，请重新导入或下载")
+        }
+        let data = try Data(contentsOf: url)
+        guard SHA256.hash(data: data).hexString == entry.sha256 else {
+            throw NinebotError.firmware("缓存 SHA-256 校验失败，请重新导入或下载")
+        }
+        return data
+    }
+
+    func removeCached(_ entry: FirmwareCacheEntry) throws {
+        let url = cacheDirectory.appendingPathComponent(entry.id)
+        let info = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+        guard info.isRegularFile == true, info.isSymbolicLink != true else { throw NinebotError.invalidFrame }
+        try FileManager.default.removeItem(at: url)
+        let metadata = url.appendingPathExtension("name")
+        if (try? metadata.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true {
+            try FileManager.default.removeItem(at: metadata)
+        }
+    }
+
     func clearCache() throws {
-        if FileManager.default.fileExists(atPath: cacheDirectory.path) {
+        guard FileManager.default.fileExists(atPath: cacheDirectory.path) else { return }
+        for entry in try cacheEntries(manifest: FirmwareAssetCatalog.bundled, profile: nil) {
+            try removeCached(entry)
+        }
+        if try FileManager.default.contentsOfDirectory(atPath: cacheDirectory.path).isEmpty {
             try FileManager.default.removeItem(at: cacheDirectory)
         }
     }
