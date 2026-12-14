@@ -218,7 +218,9 @@ struct DashboardView: View {
         }
         .sheet(isPresented: $showingLogs) { DiagnosticLogView(ble: ble) }
         .sheet(isPresented: $showingTFTEmulator) {
-            TFTEmulatorView(firmware: firmwareData, name: firmwareName)
+            TFTEmulatorView(firmware: firmwareData, name: firmwareName) { message, failed in
+                ble.log(.emulator, message, failed: failed)
+            }
         }
         .sheet(isPresented: $showingFirmwareCache) {
             FirmwareCacheView(manifest: firmwareCatalog.manifest, profile: selectedProfile) { entry, data in

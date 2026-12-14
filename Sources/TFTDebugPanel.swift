@@ -2,36 +2,55 @@ import SwiftUI
 
 private let tftSpeedPresets: [(speed: Int, key: KeyEquivalent)] = [(0, "0"), (60, "6"), (61, "7"), (100, "9")]
 
+private struct TFTUpgradeActions: View {
+    let controls: TFTControls
+
+    var body: some View {
+        Button("新固件提示") { controls.previewUpgrade(automatic: false) }
+        Button("自动演示升级") { controls.previewUpgrade(automatic: true) }
+    }
+}
+
 struct TFTDebugMenu: View {
     @ObservedObject var controls: TFTControls
 
     var body: some View {
         Menu {
-            Button { controls.runDemo() } label: { Label("一键演示 · 100 km/h", systemImage: "play.fill") }
-            Button { controls.reset() } label: { Label("停止演示并归零", systemImage: "arrow.counterclockwise") }
-            Menu("手把按键") {
-                ForEach(TFTKey.allCases, id: \.self) { key in
-                    Button(key.rawValue) { controls.press(key) }
-                }
-            }
-            Section("快捷车速") {
-                ForEach(tftSpeedPresets, id: \.speed) { preset in
-                    Button("\(preset.speed) km/h") { controls.setSpeed(preset.speed) }
-                }
-            }
-            Section {
-                option("左转向", .left)
-                option("右转向", .right)
-                option("刹车", .brake)
-                option("充电动画", .charging)
-                option("模拟播放", .music)
-                option("模拟来电", .incoming)
+            if controls.upgrade != nil {
+                if controls.upgrade == .prompt { Button("确认 · 开始演示") { controls.press(.confirm) } }
+                Button("退出升级演示") { controls.reset() }
+            } else {
+                drivingActions
+                Menu("离线升级演示") { TFTUpgradeActions(controls: controls) }
             }
         } label: {
             Label("调试", systemImage: "slider.horizontal.3")
         }
         .menuOrder(.fixed)
         .accessibilityIdentifier("tft.debugMenu")
+    }
+
+    @ViewBuilder private var drivingActions: some View {
+        Button { controls.runDemo() } label: { Label("一键演示 · 100 km/h", systemImage: "play.fill") }
+        Button { controls.reset() } label: { Label("停止演示并归零", systemImage: "arrow.counterclockwise") }
+        Menu("手把按键") {
+            ForEach(TFTKey.allCases, id: \.self) { key in
+                Button(key.rawValue) { controls.press(key) }
+            }
+        }
+        Section("快捷车速") {
+            ForEach(tftSpeedPresets, id: \.speed) { preset in
+                Button("\(preset.speed) km/h") { controls.setSpeed(preset.speed) }
+            }
+        }
+        Section {
+            option("左转向", .left)
+            option("右转向", .right)
+            option("刹车", .brake)
+            option("充电动画", .charging)
+            option("模拟播放", .music)
+            option("模拟来电", .incoming)
+        }
     }
 
     private func option(_ title: String, _ key: TFTProperty) -> some View {
@@ -50,6 +69,7 @@ struct TFTDebugPanel: View {
     @State private var tab = Tab.keypad
     @State private var clock = Date()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     init(controls: TFTControls, tab: Tab = .keypad) {
         self.controls = controls
@@ -58,37 +78,69 @@ struct TFTDebugPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-                Button {
-                    if controls.demoTime == nil { controls.runDemo() } else { controls.reset() }
-                } label: {
-                    if let elapsed = controls.demoTime {
-                        Label("停止演示  \(Int(elapsed)) / \(Int(TFTControls.duration)) s", systemImage: "stop.fill").monospacedDigit()
-                    } else {
-                        Label("一键演示", systemImage: "play.fill")
+            if let upgrade = controls.upgrade {
+                upgradePanel(upgrade)
+            } else {
+                HStack(spacing: 10) {
+                    Button {
+                        if controls.demoTime == nil { controls.runDemo() } else { controls.reset() }
+                    } label: {
+                        if controls.demoTime != nil { Label("停止演示", systemImage: "stop.fill") }
+                        else { Label("一键演示", systemImage: "play.fill") }
+                    }.buttonStyle(TFTButtonStyle(selected: true)).keyboardShortcut("d")
+                    Button { controls.reset() } label: {
+                        Label("归零", systemImage: "arrow.counterclockwise")
+                    }.buttonStyle(TFTButtonStyle(selected: false)).frame(width: 96).keyboardShortcut(".")
+                }
+                if let elapsed = controls.demoTime {
+                    HStack {
+                        ProgressView(value: elapsed, total: TFTControls.duration).tint(Color.ninebotAccent)
+                        Text("\(Int(elapsed)) / \(Int(TFTControls.duration)) 秒").font(.caption.monospacedDigit())
                     }
-                }.buttonStyle(TFTButtonStyle(selected: true)).keyboardShortcut("d")
-                Button { controls.reset() } label: {
-                    Label("归零", systemImage: "arrow.counterclockwise")
-                }.buttonStyle(TFTButtonStyle(selected: false)).frame(width: 96).keyboardShortcut(".")
+                }
+                tabs
             }
             if let warning = controls.warning {
                 Text(warning).font(.footnote).foregroundStyle(.orange)
             }
-            Picker("调试面板", selection: $tab) {
-                ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            }.pickerStyle(.segmented)
-            Group {
-                switch tab {
-                case .keypad: keypad
-                case .drive: drive
-                case .lights: lights
-                case .vehicle: vehicle
-                case .phone: phone
-                }
-            }.transition(.opacity)
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: tab)
         }
+    }
+
+    @ViewBuilder private var tabs: some View {
+        let picker = Picker("调试面板", selection: $tab) {
+            ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+        }
+        if typeSize.isAccessibilitySize { picker.pickerStyle(.menu) }
+        else { picker.pickerStyle(.segmented) }
+        Group {
+            switch tab {
+            case .keypad: keypad
+            case .drive: drive
+            case .lights: lights
+            case .vehicle: vehicle
+            case .phone: phone
+            }
+        }.transition(.opacity)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: tab)
+    }
+
+    @ViewBuilder private func upgradePanel(_ stage: TFTUpgradePreview) -> some View {
+        Label("离线升级演示", systemImage: "display").font(.headline)
+        Text("仅预览仪表画面，不写入固件或连接车辆。").font(.footnote).foregroundStyle(.secondary)
+        switch stage {
+        case .prompt:
+            Button("确认 · 开始演示") { controls.press(.confirm) }
+                .buttonStyle(PrimaryButton()).keyboardShortcut(.return, modifiers: [])
+        case .preparing: Text("发现新固件，即将播放升级过程…")
+        case .installing(let percent):
+            ProgressView(value: Double(percent), total: 100) {
+                Text("模拟升级中")
+            } currentValueLabel: {
+                Text("\(percent)%").monospacedDigit()
+            }.tint(Color.ninebotAccent)
+        case .restarting: Text("模拟重启画面，即将返回仪表…")
+        }
+        Button("退出演示") { controls.reset() }.buttonStyle(SecondaryButton()).keyboardShortcut(.escape, modifiers: [])
     }
 
     private var keypad: some View {
@@ -108,6 +160,12 @@ struct TFTDebugPanel: View {
                 key(.down, "chevron.down").keyboardShortcut(.downArrow, modifiers: [])
                 key(.auto)
             }
+            Menu {
+                TFTUpgradeActions(controls: controls)
+            } label: {
+                Label("离线升级演示", systemImage: "arrow.down.circle")
+                    .font(.subheadline.weight(.medium)).frame(maxWidth: .infinity, minHeight: 44)
+            }.menuOrder(.fixed)
         }
         .accessibilityElement(children: .contain)
     }
@@ -119,7 +177,7 @@ struct TFTDebugPanel: View {
                 else { Image(systemName: icon).font(.body.weight(.semibold)) }
             } else { Text(key.rawValue) }
         }
-        .buttonStyle(TFTButtonStyle(selected: key == .confirm))
+        .buttonStyle(TFTButtonStyle(selected: key == .confirm, directional: icon != nil && key != .back))
         .accessibilityLabel(key.rawValue)
         .accessibilityIdentifier("tft.key.\(key.rawValue)")
     }
@@ -145,7 +203,7 @@ struct TFTDebugPanel: View {
                 }
             }
             Toggle("车速跟随 · 自动计算功率", isOn: Binding(get: { controls.targetSpeed != nil }, set: controls.setFollowing))
-                .font(.subheadline).tint(.teal)
+                .font(.subheadline).tint(Color.ninebotAccent)
             slider("功率", controls.value(.power) / 100, -30...120, "kW", scale: 0.1, digits: 1) {
                 controls.setPower($0 * 100)
             }.disabled(controls.targetSpeed != nil)
@@ -200,7 +258,7 @@ struct TFTDebugPanel: View {
             HStack {
                 Toggle("跟随本机时间", isOn: Binding(get: { controls.value(.clock) == Int(UInt32.max) }, set: { follow in
                     if follow { controls.setClock(minutes: nil) } else { pinClock(clock) }
-                })).tint(.teal)
+                })).tint(Color.ninebotAccent)
                 if controls.value(.clock) != Int(UInt32.max) {
                     DatePicker("仪表时间", selection: $clock, displayedComponents: .hourAndMinute)
                         .labelsHidden().onChange(of: clock, perform: pinClock)
@@ -239,7 +297,7 @@ struct TFTDebugPanel: View {
             }
             Slider(value: Binding(get: { Double(value) }, set: { change(Int($0.rounded())) }),
                    in: Double(range.lowerBound)...Double(range.upperBound), step: 1)
-                .tint(.teal).accessibilityLabel(title)
+                .tint(Color.ninebotAccent).accessibilityLabel(title)
                 .accessibilityValue("\((Double(value) * scale).formatted(.number.precision(.fractionLength(digits)))) \(unit)")
         }
     }
@@ -266,14 +324,16 @@ struct TFTDebugPanel: View {
 
 private struct TFTButtonStyle: ButtonStyle {
     let selected: Bool
+    var directional = false
     @Environment(\.colorScheme) private var colorScheme
 
     func makeBody(configuration: Configuration) -> some View {
+        let fill = directional ? Color.ninebotAccent.opacity(0.13) : Color.primary.opacity(0.06)
         configuration.label
             .font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.75)
-            .foregroundStyle(selected ? (colorScheme == .dark ? Color.black : .white) : .primary)
+            .foregroundStyle(selected ? (colorScheme == .dark ? Color.black : .white) : (directional ? .ninebotAccent : .primary))
             .frame(maxWidth: .infinity, minHeight: 46)
-            .background(selected ? Color.ninebotAccent : Color(uiColor: .secondarySystemBackground),
+            .background(selected ? Color.ninebotAccent : fill,
                         in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .contentShape(Rectangle())
             .modifier(PressFeedback(pressed: configuration.isPressed))

@@ -54,6 +54,12 @@ jobs:
           [[ -d "$results" ]] || exit 0
           xcrun xcresulttool export attachments --path "$results" --output-path "$RUNNER_TEMP/DashboardUI" \
             --test-id 'DashboardPresentationTests/testDownloadLayouts()'
+          xcrun xcresulttool export attachments --path "$results" --output-path "$RUNNER_TEMP/DashboardUI/Startup" \
+            --test-id 'DashboardPresentationTests/testEmulatorStartupLayouts()'
+          xcrun xcresulttool export attachments --path "$results" --output-path "$RUNNER_TEMP/DashboardUI/TFT" \
+            --test-id 'TFTEmulatorTests/testBootAndRestartDashboardFromBINAndOutFolder()'
+          xcrun xcresulttool export attachments --path "$results" --output-path "$RUNNER_TEMP/DashboardUI/Controls" \
+            --test-id 'TFTControlsTests/testDebugPanelsFitCompactWidth()'
       - uses: actions/upload-artifact@v4
         if: always() && !cancelled()
         with:

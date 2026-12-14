@@ -18,6 +18,20 @@ enum TFTProperty: UInt32 {
     case frontTemperature = 0xd623336f, rearTemperature = 0x424a48ed
     case music = 0x8e981d41, musicConnected = 0xe24a9d84, track = 0xadd55c3b, artist = 0x6dff5871
     case incoming = 0x7195f9b8, contact = 0x3c215092, phone = 0xab8a0cc5
+    case upgradeState = 0x14a41ad5
+}
+
+enum TFTUpgradePreview: Equatable {
+    case prompt, preparing, installing(Int), restarting
+
+    // The guest LCD reads the phase in bits 7...9 and the percent in bits 0...6.
+    var value: Int {
+        switch self {
+        case .prompt, .preparing: return 1
+        case .installing(let percent): return (4 << 7) | percent
+        case .restarting: return (6 << 7) | 100
+        }
+    }
 }
 
 enum TFTKey: String, CaseIterable {
@@ -95,6 +109,8 @@ final class TFTControls: ObservableObject {
     ]
     @Published private(set) var values = defaults
     @Published private(set) var demoTime: Double?
+    @Published private(set) var upgrade: TFTUpgradePreview?
+    private var upgradeTime = 0.0
     @Published private(set) var targetSpeed: Int? // tenths of a km/h in follow mode
     @Published private(set) var warning: String?
     @Published private(set) var indicators: Set<TFTProperty> = []
@@ -124,6 +140,8 @@ final class TFTControls: ObservableObject {
         timer?.cancel()
         timer = nil
         demoTime = nil
+        upgrade = nil
+        upgradeTime = 0
         targetSpeed = nil
         indicators = []
         values = Self.defaults
@@ -142,6 +160,15 @@ final class TFTControls: ObservableObject {
 
     func press(_ key: TFTKey) {
         guard enabled else { return }
+        if let upgrade {
+            if key == .back { reset() }
+            if key == .confirm && (upgrade == .prompt || upgrade == .preparing) {
+                upgradeTime = 3
+                displayUpgrade(.installing(0))
+                schedule()
+            }
+            return
+        }
         warning = output(.press(key)) ? nil : "操作过快，请等仪表响应后再按。"
     }
 
@@ -252,7 +279,7 @@ final class TFTControls: ObservableObject {
     }
 
     private func takeOver() {
-        if demoTime != nil { reset() }
+        if demoTime != nil || upgrade != nil { reset() }
         warning = nil
     }
 
@@ -306,6 +333,12 @@ final class TFTControls: ObservableObject {
         indicators = []
         drive = TFTDrive()
         warning = nil
+        if upgrade != nil {
+            upgrade = nil
+            upgradeTime = 0
+            send(.upgradeState, 0)
+            press(.back)
+        }
         if let previousTemperature { send(.temperature, previousTemperature) }
         previousTemperature = nil
         if let previousGearMask { send(.gearMask, previousGearMask) }
@@ -336,8 +369,24 @@ final class TFTControls: ObservableObject {
         schedule()
     }
 
+    // This drives only the simulated AP's display property. No firmware is transferred.
+    func previewUpgrade(automatic: Bool) {
+        guard enabled, upgrade == nil else { return }
+        reset()
+        displayUpgrade(automatic ? .preparing : .prompt)
+        schedule()
+    }
+
+    private func displayUpgrade(_ stage: TFTUpgradePreview) {
+        guard stage != upgrade else { return }
+        send(.upgradeState, stage.value)
+        guard value(.upgradeState) == stage.value else { return }
+        upgrade = stage
+    }
+
     private var needsTimer: Bool {
-        demoTime != nil || targetSpeed != nil || !indicators.isEmpty || (isOn(.charging) && value(.battery) < 100)
+        (upgrade != nil && upgrade != .prompt) || demoTime != nil || targetSpeed != nil ||
+            !indicators.isEmpty || (isOn(.charging) && value(.battery) < 100)
     }
 
     private func schedule() {
@@ -358,6 +407,15 @@ final class TFTControls: ObservableObject {
 
     func advance(seconds: Double) {
         guard enabled, seconds.isFinite, seconds > 0 else { return }
+        if let upgrade {
+            guard upgrade != .prompt else { return }
+            upgradeTime += seconds
+            // Desktop sequence: three-second prompt, 4% every 600 ms, then the restart screen.
+            if upgradeTime >= 22.6 { reset() }
+            else if upgradeTime >= 18.6 { displayUpgrade(.restarting) }
+            else if upgradeTime >= 3 { displayUpgrade(.installing(Int((upgradeTime - 3) / 0.6) * 4)) }
+            return
+        }
         if !indicators.isEmpty {
             blinkTime = (blinkTime + seconds).truncatingRemainder(dividingBy: 0.76)
             for key in indicators { send(key, blinkTime < 0.38 ? 1 : 0) }

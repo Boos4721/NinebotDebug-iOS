@@ -30,6 +30,28 @@ private extension XCTestCase {
 
 @MainActor
 final class DashboardPresentationTests: XCTestCase {
+    func testEmulatorStartupLayouts() async throws {
+        let window = try makeTestWindow()
+        defer { window.isHidden = true }
+        let root = try XCTUnwrap(window.rootViewController)
+        for hasBIN in [false, true] {
+            let view = TFTEmulatorView(firmware: hasBIN ? Data([0]) : nil, name: "tft_2.5.15_firmware_stock.bin")
+            XCTAssertEqual(view.source != nil, hasBIN)
+            let host = UIHostingController(rootView: view)
+            host.overrideUserInterfaceStyle = hasBIN ? .dark : .light
+            root.addChild(host)
+            host.view.frame = CGRect(x: 0, y: root.view.safeAreaInsets.top, width: 320, height: 568)
+            root.view.addSubview(host.view)
+            host.didMove(toParent: root)
+            host.view.layoutIfNeeded()
+            try await Task.sleep(for: .milliseconds(100))
+            attachPage(host.view, name: hasBIN ? "Startup_BIN" : "Startup_Empty")
+            host.willMove(toParent: nil)
+            host.view.removeFromSuperview()
+            host.removeFromParent()
+        }
+    }
+
     func testDownloadLayouts() async throws {
         let window = try makeTestWindow()
         defer { window.isHidden = true }
@@ -463,6 +485,52 @@ final class TFTEmulatorTests: XCTestCase {
 
 @MainActor
 final class TFTControlsTests: XCTestCase {
+    func testUpgradePromptWaitsForConfirmAndBackRestoresDashboard() {
+        var sent: [TFTCommand] = []
+        let controls = TFTControls { sent.append($0); return true }
+        controls.previewUpgrade(automatic: true)
+        XCTAssertTrue(sent.isEmpty)
+        controls.connect()
+        controls.runDemo()
+        controls.previewUpgrade(automatic: false)
+        XCTAssertNil(controls.demoTime)
+        XCTAssertTrue(controls.isOn(.parked))
+        XCTAssertEqual(sent.last, .value(.upgradeState, 1))
+        controls.advance(seconds: 30)
+        XCTAssertEqual(controls.upgrade, .prompt)
+        controls.press(.confirm)
+        XCTAssertEqual(controls.upgrade, .installing(0))
+        XCTAssertEqual(sent.last, .value(.upgradeState, 512))
+        controls.press(.back)
+        XCTAssertNil(controls.upgrade)
+        XCTAssertEqual(Array(sent.suffix(2)), [.value(.upgradeState, 0), .press(.back)])
+        controls.disconnect()
+    }
+
+    func testAutomaticUpgradeTimelineAndDisconnect() {
+        var sent: [TFTCommand] = []
+        let controls = TFTControls { sent.append($0); return true }
+        controls.connect()
+        controls.previewUpgrade(automatic: true)
+        XCTAssertEqual(controls.upgrade, .preparing)
+        controls.advance(seconds: 10)
+        XCTAssertEqual(controls.upgrade, .installing(44))
+        XCTAssertEqual(sent.last, .value(.upgradeState, 556))
+        controls.advance(seconds: 9)
+        XCTAssertEqual(controls.upgrade, .restarting)
+        XCTAssertEqual(sent.last, .value(.upgradeState, 868))
+        controls.advance(seconds: 4)
+        XCTAssertNil(controls.upgrade)
+        XCTAssertEqual(controls.value(.upgradeState), 0)
+        controls.previewUpgrade(automatic: true)
+        controls.disconnect()
+        controls.connect()
+        sent.removeAll()
+        controls.advance(seconds: 5)
+        XCTAssertNil(controls.upgrade)
+        XCTAssertTrue(sent.isEmpty)
+    }
+
     func testKeysRepeatAndRejectInputOutsideSession() {
         var commands: [TFTCommand] = []
         let controls = TFTControls { commands.append($0); return true }
@@ -759,7 +827,8 @@ final class TFTControlsTests: XCTestCase {
         defer { window.isHidden = true }
         let root = try XCTUnwrap(window.rootViewController)
         for tab in TFTDebugPanel.Tab.allCases {
-            let panel = TFTDebugPanel(controls: controls, tab: tab).padding(12).background(Color(uiColor: .systemBackground))
+            let panel = Panel { TFTDebugPanel(controls: controls, tab: tab) }.padding(.horizontal, 16)
+                .background(Color(uiColor: .systemGroupedBackground))
             let host = UIHostingController(rootView: panel)
             root.addChild(host)
             let size = host.sizeThatFits(in: CGSize(width: 320, height: CGFloat.greatestFiniteMagnitude))
