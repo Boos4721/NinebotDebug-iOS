@@ -1,10 +1,20 @@
 --- a/accel/tcg/cputlb.c
 +++ b/accel/tcg/cputlb.c
-@@ -2283,5 +2283,23 @@
-     }
-     return ret;
-+}
-+
+@@ -300,5 +300,11 @@
+ static void tlb_mmu_init(CPUTLBDesc *desc, CPUTLBDescFast *fast, int64_t now)
+ {
++    /* Give the TFT's two scanouts and source pixels room before the first
++     * automatic resize. Keep the normal adaptive limits. */
++#if defined(TFT_EMBEDDED) && defined(CONFIG_TCG_INTERPRETER)
++    size_t n_entries = 1024;
++#else
+     size_t n_entries = 1 << CPU_TLB_DYN_DEFAULT_BITS;
++#endif
+
+     tlb_window_reset(desc, now, 0);
+@@ -2285,4 +2291,22 @@
+ }
+
 +#if defined(TFT_EMBEDDED) && defined(CONFIG_TCG_INTERPRETER)
 +/* TCI calls the generic helpers for every pixel. Use the same exact TLB
 + * tag match as a native fast path. MMIO, dirty tracking, non-trivial
@@ -20,11 +30,12 @@
 +        return NULL;
 +    }
 +    return (void *)((uintptr_t)addr + entry->addend);
- }
++}
 +#endif
-
++
  static uint8_t do_ld1_mmu(CPUState *cpu, vaddr addr, MemOpIdx oi,
-@@ -2292,4 +2310,10 @@
+                           uintptr_t ra, MMUAccessType access_type)
+@@ -2292,4 +2316,10 @@
 
      cpu_req_mo(cpu, TCG_MO_LD_LD | TCG_MO_ST_LD);
 +#if defined(TFT_EMBEDDED) && defined(CONFIG_TCG_INTERPRETER)
@@ -35,7 +46,18 @@
 +#endif
      crosspage = mmu_lookup(cpu, addr, oi, ra, access_type, &l);
      tcg_debug_assert(!crosspage);
-@@ -2331,4 +2355,10 @@
+@@ -2307,4 +2337,10 @@
+
+     cpu_req_mo(cpu, TCG_MO_LD_LD | TCG_MO_ST_LD);
++#if defined(TFT_EMBEDDED) && defined(CONFIG_TCG_INTERPRETER)
++    void *ram = tci_ram_hit(cpu, addr, oi, access_type, 2);
++    if (likely(ram)) {
++        return load_atom_2(cpu, ra, ram, get_memop(oi));
++    }
++#endif
+     crosspage = mmu_lookup(cpu, addr, oi, ra, access_type, &l);
+     if (likely(!crosspage)) {
+@@ -2331,4 +2367,10 @@
 
      cpu_req_mo(cpu, TCG_MO_LD_LD | TCG_MO_ST_LD);
 +#if defined(TFT_EMBEDDED) && defined(CONFIG_TCG_INTERPRETER)
@@ -46,7 +68,7 @@
 +#endif
      crosspage = mmu_lookup(cpu, addr, oi, ra, access_type, &l);
      if (likely(!crosspage)) {
-@@ -2693,4 +2723,11 @@
+@@ -2693,4 +2735,11 @@
 
      cpu_req_mo(cpu, TCG_MO_LD_ST | TCG_MO_ST_ST);
 +#if defined(TFT_EMBEDDED) && defined(CONFIG_TCG_INTERPRETER)
@@ -58,7 +80,19 @@
 +#endif
      crosspage = mmu_lookup(cpu, addr, oi, ra, MMU_DATA_STORE, &l);
      tcg_debug_assert(!crosspage);
-@@ -2729,4 +2766,11 @@
+@@ -2707,4 +2756,11 @@
+
+     cpu_req_mo(cpu, TCG_MO_LD_ST | TCG_MO_ST_ST);
++#if defined(TFT_EMBEDDED) && defined(CONFIG_TCG_INTERPRETER)
++    void *ram = tci_ram_hit(cpu, addr, oi, MMU_DATA_STORE, 2);
++    if (likely(ram)) {
++        store_atom_2(cpu, ra, ram, get_memop(oi), val);
++        return;
++    }
++#endif
+     crosspage = mmu_lookup(cpu, addr, oi, ra, MMU_DATA_STORE, &l);
+     if (likely(!crosspage)) {
+@@ -2729,4 +2785,11 @@
 
      cpu_req_mo(cpu, TCG_MO_LD_ST | TCG_MO_ST_ST);
 +#if defined(TFT_EMBEDDED) && defined(CONFIG_TCG_INTERPRETER)
@@ -72,12 +106,25 @@
      if (likely(!crosspage)) {
 --- a/tcg/tci.c
 +++ b/tcg/tci.c
-@@ -343,4 +343,13 @@
+@@ -22,4 +22,5 @@
+ #include "tcg/helper-info.h"
+ #include "tcg/tcg-ldst.h"
++#include "exec/helper-proto-common.h"
+ #include "disas/dis-asm.h"
+ #include "tcg-has.h"
+@@ -97,5 +98,5 @@
+     *r0 = extract32(insn, 8, 4);
+     *r1 = extract32(insn, 12, 4);
+-    *m2 = extract32(insn, 16, 16);
++    *m2 = extract32(insn, 16, 16) ^ make_memop_idx(MO_ATOM_NONE, 0);
+ }
+
+@@ -343,4 +344,13 @@
          opc = extract32(insn, 0, 8);
 
 +        /* Avoid an indirect dispatch between common adjacent operations.
 +         * Decode each instruction normally, retaining the original PC for
-+         * faults. Only non-terminators may inspect the next instruction. */
++         * faults. Branches inspect the destination only once resolved. */
 +#define TCI_NEXT(name) do {                                  \
 +            if ((uint8_t)*tb_ptr == INDEX_op_##name) {       \
 +                insn = *tb_ptr++;                            \
@@ -86,25 +133,43 @@
 +        } while (0)
          switch (opc) {
          case INDEX_op_call:
-@@ -411,6 +420,11 @@
+@@ -354,4 +364,13 @@
+                 func = ((void **)ptr)[0];
+                 cif = ((void **)ptr)[1];
++
++                /* Indirect guest branches always call this exact helper with
++                 * tcg_env. Keep the fault PC but skip libffi argument setup. */
++                if (func == (void *)helper_lookup_tb_ptr) {
++                    tci_tb_ptr = (uintptr_t)tb_ptr;
++                    regs[TCG_REG_R0] = (uintptr_t)helper_lookup_tb_ptr(env);
++                    TCI_NEXT(goto_ptr);
++                    break;
++                }
+
+                 n = cif->nargs;
+@@ -411,6 +430,11 @@
              break;
          case INDEX_op_tci_movi:
 +        execute_tci_movi:
              tci_args_ri(insn, &r0, &t1);
              regs[r0] = t1;
 +            TCI_NEXT(add);
-+            TCI_NEXT(tci_qemu_ld_rrr);
-+            TCI_NEXT(tci_qemu_st_rrr);
 +            TCI_NEXT(tci_setcond32);
++            TCI_NEXT(st8);
++            TCI_NEXT(st32);
              break;
          case INDEX_op_tci_movl:
-@@ -453,4 +467,5 @@
+@@ -450,7 +474,9 @@
+             break;
+         case INDEX_op_st8:
++        execute_st8:
+             tci_args_rrs(insn, &r0, &r1, &ofs);
              ptr = (void *)(regs[r1] + ofs);
              *(uint8_t *)ptr = regs[r0];
 +            TCI_NEXT(ld32u);
              break;
          case INDEX_op_st16:
-@@ -468,6 +483,9 @@
+@@ -468,6 +494,9 @@
 
          case INDEX_op_add:
 +        execute_add:
@@ -114,7 +179,7 @@
 +            TCI_NEXT(extract);
              break;
          case INDEX_op_sub:
-@@ -601,6 +619,8 @@
+@@ -601,6 +630,8 @@
              break;
          case INDEX_op_tci_setcond32:
 +        execute_tci_setcond32:
@@ -123,22 +188,29 @@
 +            TCI_NEXT(brcond);
              break;
          case INDEX_op_tci_movcond32:
-@@ -638,6 +658,8 @@
+@@ -638,6 +669,10 @@
              break;
          case INDEX_op_extract:
 +        execute_extract:
              tci_args_rrbb(insn, &r0, &r1, &pos, &len);
              regs[r0] = extract64(regs[r1], pos, len);
++            TCI_NEXT(qemu_ld);
++            TCI_NEXT(qemu_st);
 +            TCI_NEXT(tci_movi);
              break;
          case INDEX_op_sextract:
-@@ -646,4 +668,5 @@
+@@ -646,8 +681,10 @@
              break;
          case INDEX_op_brcond:
 +        execute_brcond:
              tci_args_rl(insn, tb_ptr, &r0, &ptr);
              if (regs[r0]) {
-@@ -663,7 +686,9 @@
+                 tb_ptr = ptr;
+             }
++            TCI_NEXT(st8);
+             break;
+         case INDEX_op_bswap16:
+@@ -663,7 +700,9 @@
 
          case INDEX_op_ld32u:
 +        execute_ld32u:
@@ -148,7 +220,7 @@
 +            TCI_NEXT(tci_movi);
              break;
          case INDEX_op_ld32s:
-@@ -673,7 +698,10 @@
+@@ -673,7 +712,12 @@
              break;
          case INDEX_op_st32:
 +        execute_st32:
@@ -157,28 +229,84 @@
              *(uint32_t *)ptr = regs[r0];
 +            TCI_NEXT(tci_movi);
 +            TCI_NEXT(ld32u);
++            TCI_NEXT(st32);
++            TCI_NEXT(goto_tb);
              break;
 
-@@ -754,8 +782,10 @@
+@@ -735,9 +779,12 @@
+
+         case INDEX_op_goto_tb:
++        execute_goto_tb:
+             tci_args_l(insn, tb_ptr, &ptr);
+             tb_ptr = *(void **)ptr;
++            TCI_NEXT(ld32u);
+             break;
+
+         case INDEX_op_goto_ptr:
++        execute_goto_ptr:
+             tci_args_r(insn, &r0);
+             ptr = (void *)regs[r0];
+@@ -746,10 +793,13 @@
+             }
+             tb_ptr = ptr;
++            TCI_NEXT(ld32u);
+             break;
+
+         case INDEX_op_qemu_ld:
++        execute_qemu_ld:
+             tci_args_rrm(insn, &r0, &r1, &oi);
+             taddr = regs[r1];
+             regs[r0] = tci_qemu_ld(env, taddr, oi, tb_ptr);
++            TCI_NEXT(st32);
              break;
          case INDEX_op_tci_qemu_ld_rrr:
-+        execute_tci_qemu_ld_rrr:
-             tci_args_rrr(insn, &r0, &r1, &r2);
-             taddr = regs[r1];
+@@ -758,7 +808,9 @@
              oi = regs[r2];
              regs[r0] = tci_qemu_ld(env, taddr, oi, tb_ptr);
 +            TCI_NEXT(st32);
              break;
 
-@@ -766,4 +796,5 @@
-             break;
-         case INDEX_op_tci_qemu_st_rrr:
-+        execute_tci_qemu_st_rrr:
-             tci_args_rrr(insn, &r0, &r1, &r2);
+         case INDEX_op_qemu_st:
++        execute_qemu_st:
+             tci_args_rrm(insn, &r0, &r1, &oi);
              taddr = regs[r1];
-@@ -772,4 +803,5 @@
+@@ -772,4 +824,5 @@
              break;
 
 +#undef TCI_NEXT
          case INDEX_op_mb:
              /* Ensure ordering for all kinds */
+--- a/tcg/tci/tcg-target.c.inc
++++ b/tcg/tci/tcg-target.c.inc
+@@ -1136,12 +1136,16 @@
+ };
+
++/* Single-threaded TCG uses MO_ATOM_NONE. Bias both immediate forms so
++ * the common MemOpIdx fits 16 bits. tci_args_rrm reverses the bias and
++ * the register forms continue to carry the full, unmodified index. */
+ static void tgen_qemu_ld(TCGContext *s, TCGType type, TCGReg data,
+                          TCGReg addr, MemOpIdx oi)
+ {
+-    if (oi & ~0xffff) {
++    MemOpIdx encoded = oi ^ make_memop_idx(MO_ATOM_NONE, 0);
++    if (encoded & ~0xffff) {
+         tcg_out_movi(s, TCG_TYPE_I32, TCG_REG_TMP, oi);
+         tcg_out_op_rrr(s, INDEX_op_tci_qemu_ld_rrr, data, addr, TCG_REG_TMP);
+     } else {
+-        tcg_out_op_rrm(s, INDEX_op_qemu_ld, data, addr, oi);
++        tcg_out_op_rrm(s, INDEX_op_qemu_ld, data, addr, encoded);
+     }
+ }
+@@ -1159,9 +1163,10 @@
+                          TCGReg addr, MemOpIdx oi)
+ {
+-    if (oi & ~0xffff) {
++    MemOpIdx encoded = oi ^ make_memop_idx(MO_ATOM_NONE, 0);
++    if (encoded & ~0xffff) {
+         tcg_out_movi(s, TCG_TYPE_I32, TCG_REG_TMP, oi);
+         tcg_out_op_rrr(s, INDEX_op_tci_qemu_st_rrr, data, addr, TCG_REG_TMP);
+     } else {
+-        tcg_out_op_rrm(s, INDEX_op_qemu_st, data, addr, oi);
++        tcg_out_op_rrm(s, INDEX_op_qemu_st, data, addr, encoded);
+     }
+ }
