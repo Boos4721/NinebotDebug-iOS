@@ -136,7 +136,7 @@ struct DashboardView: View {
 
                 ScrollView {
                     VStack(spacing: 18) {
-                        DashboardHeader(title: "固件管理", symbol: "cpu", status: selectedProfile?.rawValue ?? "尚未选择车型")
+                        DashboardHeader(title: "固件管理", symbol: "cpu", status: selectedProfile?.displayName ?? "尚未选择车型")
                         modelProfileCard
                         firmwareDownloadCard
                         tftCard
@@ -311,7 +311,7 @@ struct DashboardView: View {
                 Picker("车型配置", selection: $selectedProfile) {
                     Text("请选择车型").tag(nil as NinebotModelProfile?)
                     ForEach(NinebotModelProfile.allCases) { profile in
-                        Text(profile.rawValue).tag(Optional(profile))
+                        Text(profile.displayName).tag(Optional(profile))
                     }
                 }.pickerStyle(.menu).labelsHidden().tint(Color.ninebotAccent).frame(minHeight: 44)
             }
@@ -356,7 +356,7 @@ struct DashboardView: View {
                 Image(systemName: "chevron.up.chevron.down").font(.caption)
             }.font(.subheadline.weight(.semibold)).padding(.horizontal, 12).frame(minHeight: 46)
                 .background(Color.ninebotAccent.opacity(0.09), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        }.tint(Color.ninebotAccent).disabled(firmwareDownloadTask != nil || ble.isBusy)
+        }.menuOrder(.fixed).tint(Color.ninebotAccent).disabled(firmwareDownloadTask != nil || ble.isBusy)
     }
 
     private var firmwareActivity: some View {
@@ -484,9 +484,9 @@ struct DashboardView: View {
 
     private var tftCard: some View {
         Panel {
-            cardTitle("TFT 仪表", subtitle: selectedProfile == .genericTFT ? "通用刷入 · 下载主题或导入 BIN" : (selectedProfile.map { "\($0.rawValue) · \(firmwareCatalog.manifest.items(for: $0, kind: .tft).count) 个 TFT 固件" } ?? "先选车型，再加载匹配固件"), icon: "display")
+            cardTitle("TFT 仪表", subtitle: selectedProfile.map { "\($0.displayName) · \(firmwareCatalog.manifest.items(for: $0, kind: .tft).count) 个 TFT 固件" } ?? "先选车型，再加载匹配固件", icon: "display")
             if selectedProfile == .genericTFT {
-                Text("通用资源包含 TFT 2.5.15 小米主题、原厂原版和原厂优化包。通用模式不会自动验证板卡兼容性，使用前请核实仪表硬件和固件版本。")
+                Text("小米主题、原厂原版和原厂优化版均需手动核对仪表板卡与固件版本。")
                     .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
             }
             if let selectedProfile, !firmwareCatalog.manifest.items(for: selectedProfile, kind: .tft).isEmpty {
@@ -561,7 +561,7 @@ struct DashboardView: View {
     private var disCard: some View {
         Panel {
             cardTitle("DIS 仪表", subtitle: "固件写入、推荐固件与回滚", icon: "gauge.with.dots.needle.67percent")
-            Text("固件型号：\(selectedProfile?.rawValue ?? "未选择车型")")
+            Text("固件型号：\(selectedProfile?.displayName ?? "未选择车型")")
                 .font(.caption).foregroundStyle(.primary.opacity(0.62))
             if let selectedProfile, !firmwareCatalog.manifest.items(for: selectedProfile, kind: .dis).isEmpty {
                 firmwareMenu(.dis, items: firmwareCatalog.manifest.items(for: selectedProfile, kind: .dis))
@@ -678,9 +678,6 @@ struct DashboardView: View {
                 Text(remote.state.message).font(.subheadline)
                     .foregroundStyle(update?.forceUpdate == true ? .orange : Color.primary)
                     .fixedSize(horizontal: false, vertical: true)
-            }
-            if let update, update.updateAvailable, !update.releaseNotes.isEmpty {
-                Text(update.releaseNotes).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             IPADownloadView(state: remote.state)
             Text("IPA 未签名，下载后需自行签名安装。备用线路由 gh-proxy.com 提供。")
@@ -979,6 +976,7 @@ private struct TransferNoticeView: View {
 
 private struct IPADownloadView: View {
     let state: RemoteConfigurationService.State
+    @State private var showingNotes = false
     @State private var meter = DownloadMeter()
     @State private var task: Task<Void, Never>?
     @State private var notice: TransferNotice?
@@ -1009,7 +1007,14 @@ private struct IPADownloadView: View {
                     Link("备用下载 · gh-proxy.com", destination: FirmwareDownloadRoute.ghProxyCom.url(for: state.ipaURL))
                 } label: { Label("浏览器下载", systemImage: "safari") }
                 Spacer()
-                Link("发布说明", destination: FirmwareAssetCatalog.releasePageURL)
+                Button("发布说明") { showingNotes = true }.frame(minHeight: 44)
+                    .alert("发布说明 · \(state.releaseInfo?.displayVersion ?? RemoteUpdateInfo.currentVersion)", isPresented: $showingNotes) {
+                        Button("好", role: .cancel) {}
+                    } message: {
+                        if let info = state.releaseInfo, !info.releaseNotes.isEmpty {
+                            Text(verbatim: info.releaseNotes)
+                        } else { Text("该版本暂无发布说明。") }
+                    }
             }.font(.subheadline.weight(.medium)).frame(minHeight: 44)
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: task != nil)
@@ -1122,7 +1127,7 @@ private struct FirmwareCacheView: View {
                             .font(.caption).foregroundStyle(.secondary)
                         Text("SHA-256 \(entry.sha256.prefix(16))…").font(.caption2.monospaced()).foregroundStyle(.secondary)
                         if !entry.canLoad(for: profile) {
-                            Text(entry.asset.map { "请先选择适用车型 · " + $0.profiles.joined(separator: "、") } ?? "清单中没有这份固件，仅可导出或删除。")
+                            Text(entry.asset.map { "请先选择适用车型 · " + $0.profiles.map { NinebotModelProfile(rawValue: $0)?.displayName ?? $0 }.joined(separator: "、") } ?? "清单中没有这份固件，仅可导出或删除。")
                                 .font(.caption).foregroundStyle(.orange)
                         }
                         HStack(spacing: 24) {

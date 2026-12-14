@@ -48,6 +48,13 @@ final class RemoteConfigurationService: ObservableObject {
             return url
         }
 
+        var releaseInfo: RemoteUpdateInfo? {
+            let installed = FirmwareAssetCatalog.bundled.configuration.iosUpdate
+            guard let update, update.versionCode >= RemoteUpdateInfo.currentVersionCode else { return installed }
+            if update.versionCode == installed?.versionCode, update.releaseNotes.isEmpty { return installed }
+            return update
+        }
+
         var message: String {
             switch self {
             case .idle: return "尚未检查更新"

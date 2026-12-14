@@ -18,6 +18,8 @@ enum NinebotModelProfile: String, CaseIterable, Identifiable {
     case genericTFT = "通用 TFT"
 
     var id: String { rawValue }
+    // Older catalogs and caches use the original profile key.
+    var displayName: String { self == .genericTFT ? "TFT 2.5.15" : rawValue }
 
     static func suggested(for serial: String?) -> Self? {
         switch NinebotModelCatalog.suggestedFirmwareProfile(serial) {

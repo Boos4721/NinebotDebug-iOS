@@ -506,7 +506,7 @@
     },
     {
       "fileName": "tft_2.5.15_firmware.bin",
-      "displayName": "通用 TFT v2.5.15 · 小米主题",
+      "displayName": "小米主题固件 · TFT v2.5.15",
       "kind": "tft",
       "profiles": [
         "通用 TFT"
@@ -515,7 +515,7 @@
       "size": 4116326,
       "sha256": "e4fe099ca788b1b90da9910602695ac3bbfdcb0723e3e00ea5c1bb0b50cc4be2",
       "encrypted": false,
-      "note": "来源于用户提供的 OTA 包；属于通用 TFT 资源，实际板卡兼容性仍需验证"
+      "note": "来自用户提供的 OTA 包，实际板卡兼容性仍需验证"
     },
     {
       "fileName": "tft_2.5.15_firmware_stock.bin",

@@ -516,6 +516,18 @@ final class NinebotCoreTests: XCTestCase {
                        "https://gh-proxy.com/\(releases)/latest/download/\(file)")
     }
 
+    func testTFTThemeNameAndOrderSurviveCatalogMerge() throws {
+        let bundled = FirmwareAssetCatalog.bundled
+        let profile = NinebotModelProfile.genericTFT
+        XCTAssertEqual(profile.displayName, "TFT 2.5.15")
+        for manifest in [bundled, bundled.merging(with: bundled)] {
+            let first = try XCTUnwrap(manifest.items(for: profile, kind: .tft).first)
+            XCTAssertEqual(first.fileName, "tft_2.5.15_firmware.bin")
+            XCTAssertEqual(first.displayName, "小米主题固件 · TFT v2.5.15")
+            XCTAssertTrue(first.profiles.contains(profile.rawValue))
+        }
+    }
+
     func testFirmwareDownloadRoutesAndProxyValidation() throws {
         let firmware = try XCTUnwrap(FirmwareAssetCatalog.item(named: "tft_2.5.15_firmware.bin"))
         XCTAssertEqual(firmware.downloadURL.absoluteString,
@@ -830,6 +842,19 @@ final class NinebotCoreTests: XCTestCase {
 
 @MainActor
 final class AppUpdateTests: XCTestCase {
+    func testReleaseNotesPreferNewVersionAndFallBackToInstalledNotesOffline() async throws {
+        let installed = try XCTUnwrap(FirmwareAssetCatalog.bundled.configuration.iosUpdate)
+        let newer = RemoteUpdateInfo(versionCode: installed.versionCode + 1, versionName: "9.0.0", minimumVersionCode: 0,
+                                     releaseNotes: "新功能", downloadURL: nil)
+        let older = RemoteUpdateInfo(versionCode: installed.versionCode - 1, versionName: "1.0.0", minimumVersionCode: 0,
+                                     releaseNotes: "旧说明", downloadURL: nil)
+        for state in [RemoteConfigurationService.State.idle, .checking, .failed, .cached(older), .checked(older)] {
+            XCTAssertEqual(state.releaseInfo, installed)
+        }
+        XCTAssertEqual(RemoteConfigurationService.State.checked(newer).releaseInfo, newer)
+        XCTAssertEqual(RemoteConfigurationService.State.cached(newer).releaseInfo, newer)
+    }
+
     private func withUpdateService(_ body: (RemoteConfigurationService, UserDefaults) async throws -> Void) async throws {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [FirmwareDownloadURLProtocol.self]

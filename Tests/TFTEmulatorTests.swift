@@ -43,7 +43,7 @@ final class DashboardPresentationTests: XCTestCase {
             let meter = DownloadMeter()
             meter.progress = progress
             let preview = VStack(spacing: 18) {
-                DashboardHeader(title: "固件管理", symbol: "cpu", status: "通用 TFT")
+                DashboardHeader(title: "固件管理", symbol: "cpu", status: NinebotModelProfile.genericTFT.displayName)
                 Panel {
                     DownloadActivity(meter: meter, title: "TFT 2.5.15 原厂优化版 · tft_2.5.15_firmware_optimize.bin",
                                      preparing: "检查本地缓存", cancel: {})
