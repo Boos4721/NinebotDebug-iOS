@@ -26,6 +26,8 @@ bool tft_vm_set(uint32_t key, uint32_t value);
 bool tft_vm_text(uint32_t key, const char *text);
 // Queue a complete press/release pair, including repeated presses of the same key.
 bool tft_vm_press(uint32_t key, uint32_t value);
+// Drop queued presses. If the dashboard already received a key down, release it.
+void tft_vm_cancel_presses(void);
 // Copies the latest opaque BGRA frame. Pass the last delivered sequence to avoid repeat copies.
 uint64_t tft_vm_frame(uint64_t sequence, uint8_t *pixels, size_t size, int *width, int *height);
 

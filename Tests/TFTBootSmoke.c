@@ -84,8 +84,10 @@ int main(int argc, char *argv[])
         assert(!tft_vm_set(0, 1));
         assert(tft_vm_text(0x3c215092, "Test"));
         assert(tft_vm_set(0x6fe56c44, 600));
-        assert(tft_vm_press(0x2b66a67a, 2));
-        assert(tft_vm_press(0x2b66a67a, 2));
+        for (int i = 0; i < 12; ++i) assert(tft_vm_press(0x2b66a67a, 2));
+        assert(!tft_vm_press(0x2b66a67a, 2));
+        tft_vm_cancel_presses();
+        assert(tft_vm_press(0x2b66a67a, 1));
         tft_vm_stop();
         assert(tft_vm_state() == TFT_VM_IDLE);
         assert(!tft_vm_press(0x2b66a67a, 1));

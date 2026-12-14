@@ -42,6 +42,7 @@ struct TFTAP {
     size_t count;
     uint32_t bus, remote_bus;
     time_t next_clock;
+    uint32_t display_time;
     unsigned unacknowledged;
 };
 
@@ -74,6 +75,7 @@ TFTAP *tft_ap_new(uint8_t *psram, size_t size, TFTAPDoorbell ring, void *opaque,
     ap->ring = ring;
     ap->opaque = opaque;
     ap->free_tx = 0xff;
+    ap->display_time = UINT32_MAX; /* Follow the host clock until the user pins a time. */
     memcpy(ap->properties, defaults, sizeof(defaults));
     ap->count = sizeof(defaults) / sizeof(defaults[0]);
     /* 0 plays the intro. 2 is the firmware's completed state, which also
@@ -143,8 +145,9 @@ static void bind_service(TFTAP *ap, const uint8_t *payload)
     reply(ap, local, NS, ack, sizeof(ack));
 }
 
-static uint32_t clock_property(uint32_t key)
+static uint32_t clock_property(const TFTAP *ap, uint32_t key)
 {
+    if (key == 0x179e08bc && ap->display_time != UINT32_MAX) return ap->display_time;
     time_t now = time(NULL);
     struct tm local;
     localtime_r(&now, &local);
@@ -171,7 +174,7 @@ static void property(TFTAP *ap, uint8_t *p, size_t n)
         size_t i = 0;
         while (i < ap->count && ap->properties[i].key != key) ++i;
         uint32_t value = i < ap->count ? ap->properties[i].value : 0;
-        if (key == 0x179e08bc || key == 0x2f9f217b) value = clock_property(key);
+        if (key == 0x179e08bc || key == 0x2f9f217b) value = clock_property(ap, key);
         put32(p + 20, value);
     } else if (command == 4) {
         const char *value = key == 0xe33e9390 ? "SIM00000000001" : key == 0x48d15b04 ? "2.5.15" : "";
@@ -199,9 +202,14 @@ static void push_input(TFTAP *ap, const TFTInput *item)
         put32(message + 20, item->size);
         memcpy(message + 24, item->text, item->size);
     } else {
-        set_property(ap, item->key, item->value);
+        uint32_t value = item->value;
+        if (item->key == 0x179e08bc) {
+            ap->display_time = value;
+            value = clock_property(ap, item->key);
+        }
+        set_property(ap, item->key, value);
         put32(message, 5);
-        put32(message + 20, item->value);
+        put32(message + 20, value);
     }
     reply(ap, ap->bus, ap->remote_bus, message, item->size ? 24 + item->size : 28);
 }
@@ -302,7 +310,7 @@ void tft_ap_poll(TFTAP *ap)
         for (unsigned i = 0; i < 2; ++i) {
             uint8_t message[28] = {5};
             put32(message + 16, keys[i]);
-            put32(message + 20, clock_property(keys[i]));
+            put32(message + 20, clock_property(ap, keys[i]));
             reply(ap, ap->bus, ap->remote_bus, message, sizeof(message));
         }
         ap->next_clock = time(NULL) + 5;

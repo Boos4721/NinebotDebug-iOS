@@ -88,6 +88,14 @@ bool tft_vm_press(uint32_t key, uint32_t value)
     return accepted;
 }
 
+void tft_vm_cancel_presses(void)
+{
+    pthread_mutex_lock(&lock);
+    input.presses = input.held ? 1 : 0;
+    input.deadline = 0;
+    pthread_mutex_unlock(&lock);
+}
+
 bool tft_input_next(TFTInput *item)
 {
     bool ready = false;
