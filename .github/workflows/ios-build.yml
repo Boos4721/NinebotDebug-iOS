@@ -20,22 +20,30 @@ jobs:
   build:
     runs-on: macos-15-intel
     timeout-minutes: 75
-    env:
-      SIMULATOR: platform=iOS Simulator,name=iPhone 17,OS=latest
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-tft
-      # Build both QEMU backends once for the simulator that runs the tests.
+      # Build both backends for the runner's architecture while CoreSimulator starts.
       - name: Build iOS simulator app and tests
         run: |
           xcodebuild -project NinebotDebug.xcodeproj -scheme NinebotDebug \
-            -destination "$SIMULATOR" -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' -configuration Debug \
             -derivedDataPath "$RUNNER_TEMP/NinebotDerivedData" -enableCodeCoverage NO \
-            ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO build-for-testing
+            ARCHS="$(uname -m)" CODE_SIGNING_ALLOWED=NO build-for-testing
       - name: Run unit tests on iOS simulator
         run: |
+          # Images can differ in which iPhone models and runtimes are installed.
+          device=$(xcrun simctl list devices available --json | jq -r '
+            [.devices | to_entries[] | select(.key | contains(".iOS-")) |
+             .value[] | select(.name | startswith("iPhone"))] |
+             (map(select(.name == "iPhone 17"))[0] // .[0]).udid // empty')
+          if [[ -z "$device" ]]; then
+            xcrun simctl list runtimes
+            echo "::error::No available iPhone simulator on this runner"
+            exit 1
+          fi
           xcodebuild -project NinebotDebug.xcodeproj -scheme NinebotDebug \
-            -destination "$SIMULATOR" -configuration Debug \
+            -destination "platform=iOS Simulator,id=$device" -configuration Debug \
             -derivedDataPath "$RUNNER_TEMP/NinebotDerivedData" -enableCodeCoverage NO \
             -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO test-without-building
       - name: Package simulator and corresponding sources
