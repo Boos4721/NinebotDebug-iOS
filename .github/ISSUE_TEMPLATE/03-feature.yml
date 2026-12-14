@@ -1,0 +1,18 @@
+name: 功能建议
+description: 描述使用场景和希望改进的操作
+title: "[建议] "
+body:
+  - type: textarea
+    id: context
+    attributes:
+      label: 你想完成什么？
+      description: 在哪一页、使用什么设备、目前哪一步不方便？
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: 希望如何改进？
+      description: 描述希望看到的界面或操作结果。请勿上传含有个人信息的截图。
+    validations:
+      required: true

@@ -72,7 +72,7 @@ struct DashboardView: View {
     @State private var firmwareDownloadTask: Task<Void, Never>?
     @State private var firmwareMeter = DownloadMeter()
     @State private var firmwareTransferName: String?
-    @State private var firmwareNotice: TransferNotice?
+    @State private var showingLogs = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showingFirmwareCache = false
     @State private var powerPeakThreshold = 50
@@ -96,12 +96,8 @@ struct DashboardView: View {
     @State private var exportDocument: FirmwareDocument?
     @State private var exportName = "tft-firmware.bin"
     @State private var showExport = false
-    @State private var confirmationStage = 0
-    @State private var confirmingTFT = true
-    @State private var useTFTWiFiOTA = false
-    @State private var showWriteAlert = false
+    @State private var writeRequest: FirmwareWriteRequest?
     @State private var showDisclaimer = !UserDefaults.standard.bool(forKey: "accepted-firmware-disclaimer")
-    @State private var progress = 0.0
     @State private var importedFirmwareIsEncrypted = false
     @State private var firmwareNote: String?
     @State private var disFirmwareNote: String?
@@ -123,7 +119,7 @@ struct DashboardView: View {
                 ScrollView {
                     VStack(spacing: 18) {
                         DashboardHeader(title: "车辆诊断", symbol: "scooter", status: connectionStatus)
-                        connectionCard
+                        connectionCard.disabled(ble.isWritingFirmware)
                         if let serial = ble.identitySerial { identityCard(serial).transition(.opacity) }
                         bfgCard
                         vehicleDiagnosticsCard
@@ -137,7 +133,7 @@ struct DashboardView: View {
                 ScrollView {
                     VStack(spacing: 18) {
                         DashboardHeader(title: "固件管理", symbol: "cpu", status: selectedProfile?.displayName ?? "尚未选择车型")
-                        modelProfileCard
+                        modelProfileCard.disabled(ble.isWritingFirmware)
                         firmwareDownloadCard
                         tftCard
                         disCard
@@ -170,24 +166,6 @@ struct DashboardView: View {
             .fileExporter(isPresented: $showExport, document: exportDocument, contentType: .data, defaultFilename: exportName) { result in
                 if case .success = result { ble.status = "固件已导出到文件 App" }
             }
-            .alert("固件写入风险确认", isPresented: $showWriteAlert) {
-                Button(confirmationStage == 0 ? "我已确认设备型号，继续" : "最后确认：开始写入", role: .destructive) {
-                    if confirmationStage == 0 { confirmationStage = 1; showWriteAlert = true }
-                    else {
-                        confirmationStage = 0
-                        if confirmingTFT, let firmwareData {
-                            if useTFTWiFiOTA { ble.writeTFTFirmwareOverWiFi(firmwareData) { progress = $0 } }
-                            else { ble.writeTFTFirmware(firmwareData) { progress = $0 } }
-                        }
-                        if !confirmingTFT, let disFirmwareData { ble.writeDISFirmware(disFirmwareData) { progress = $0 } }
-                    }
-                }
-                Button("取消", role: .cancel) { confirmationStage = 0 }
-            } message: {
-                Text(confirmationStage == 0
-                     ? "目标：\(confirmingTFT ? firmwareName : disFirmwareName) · 车型：\(selectedProfile?.rawValue ?? "未选择")。固件不匹配可能导致仪表无法启动。确认已有可恢复的原厂备份。"
-                     : "再次确认你已核对固件来源、目标型号和恢复方案。写入过程中不要断开电源或蓝牙。")
-            }
             .alert("固件写入说明", isPresented: $showDisclaimer) {
                 Button("我已了解") { UserDefaults.standard.set(true, forKey: "accepted-firmware-disclaimer") }
             } message: {
@@ -198,7 +176,7 @@ struct DashboardView: View {
             }
             .onChange(of: selectedProfile) { _ in
                 firmwareDownloadTask?.cancel()
-                firmwareNotice = nil
+                if case .success = ble.firmwareNotice, ble.authenticated { ble.firmwareNotice = nil }
             }
             .onChange(of: ble.powerPeakSample) { sample in
                 guard let settings = sample?.settings else { return }
@@ -225,6 +203,20 @@ struct DashboardView: View {
             .task { await firmwareCatalog.refresh(preferredRoute: FirmwareDownloadRoute(rawValue: firmwareDownloadRoute) ?? .default) }
         }
         .preferredColorScheme(preferredColorScheme)
+        .sheet(item: $writeRequest) { request in
+            FirmwareWriteConfirmation(request: request) {
+                guard writeRequest?.id == request.id else { return }
+                writeRequest = nil
+                let currentData = request.route == .disBLE ? disFirmwareData : firmwareData
+                guard selectedProfile == request.profile, firmwareDownloadTask == nil, request.data == currentData else {
+                    ble.firmwareNotice = .failure("车型或文件已变化，请重新核对固件")
+                    ble.log(.write, "确认后车型或文件已变化", failed: true)
+                    return
+                }
+                ble.writeFirmware(request.data, via: request.route, connection: request.connection)
+            }
+        }
+        .sheet(isPresented: $showingLogs) { DiagnosticLogView(ble: ble) }
         .sheet(isPresented: $showingTFTEmulator) {
             TFTEmulatorView(firmware: firmwareData, name: firmwareName)
         }
@@ -235,7 +227,7 @@ struct DashboardView: View {
                 }
                 loadFirmware(data, fileName: entry.fileName, kind: kind, asset: entry.asset)
                 ble.status = "已加载 \(entry.fileName) · 本地缓存 · SHA-256 校验通过"
-                firmwareNotice = .success(ble.status)
+                ble.firmwareNotice = .success(ble.status)
             }
         }
         .sheet(isPresented: $isImporting) {
@@ -361,20 +353,31 @@ struct DashboardView: View {
 
     private var firmwareActivity: some View {
         VStack(spacing: 0) {
-            if firmwareDownloadTask != nil {
+            if let route = ble.writingRoute {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text(route.rawValue).fontWeight(.semibold)
+                        Spacer()
+                        if let eta = ble.estimatedRemaining, eta > 0 { Text("约 \(Int(eta)) 秒").foregroundStyle(.secondary) }
+                        Text("\(Int(ble.writeProgress * 100))%").fontWeight(.semibold)
+                    }.font(.subheadline.monospacedDigit())
+                    ProgressView(value: ble.writeProgress).tint(Color.ninebotAccent)
+                    Text(ble.status).font(.footnote).fixedSize(horizontal: false, vertical: true)
+                }.padding(.horizontal, 18).padding(.vertical, 12)
+            } else if firmwareDownloadTask != nil {
                 DownloadActivity(meter: firmwareMeter, title: firmwareTransferName ?? "导入 BIN",
                                  preparing: firmwareTransferName == nil ? "正在读取本地文件" : "检查本地缓存") {
                     firmwareDownloadTask?.cancel()
                 }
                 .padding(.horizontal, 18).padding(.vertical, 12)
-            } else if let firmwareNotice {
-                TransferNoticeView(notice: firmwareNotice) { self.firmwareNotice = nil }
+            } else if let notice = ble.firmwareNotice {
+                TransferNoticeView(notice: notice) { ble.firmwareNotice = nil }
                     .padding(.horizontal, 18).padding(.vertical, 8)
             }
         }
         .background(.regularMaterial)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: firmwareDownloadTask != nil)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: firmwareNotice)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: ble.firmwareNotice)
     }
 
     private var firmwareDownloadCard: some View {
@@ -493,16 +496,21 @@ struct DashboardView: View {
                 firmwareMenu(.tft, items: firmwareCatalog.manifest.items(for: selectedProfile, kind: .tft))
             }
             HStack(spacing: 10) {
-                Button { ble.extractTFTFirmware() } label: { Label("提取仪表固件", systemImage: "square.and.arrow.down") }.buttonStyle(SecondaryButton())
+                Button { ble.extractTFTFirmware() } label: { Label("提取仪表固件", systemImage: "square.and.arrow.down") }.buttonStyle(SecondaryButton()).disabled(ble.isBusy)
                 Button { importingTFT = true; isImporting = true } label: { Label("导入 BIN", systemImage: "folder") }.buttonStyle(SecondaryButton()).disabled(firmwareDownloadTask != nil || ble.isBusy)
             }
-            HStack {
-                Button { ble.readTFTWifiInfo() } label: { Label("读取 TFT Wi-Fi", systemImage: "wifi") }.buttonStyle(SecondaryButton()).disabled(!ble.authenticated || ble.isBusy)
+            VStack(alignment: .leading, spacing: 8) {
+                Button { ble.readTFTWifiInfo() } label: {
+                    if ble.isReadingWiFi { HStack { ProgressView().controlSize(.small); Text("正在读取热点…") } }
+                    else { Label("读取 TFT Wi-Fi", systemImage: "wifi") }
+                }.buttonStyle(SecondaryButton()).disabled(!ble.authenticated || ble.isBusy)
                 if let wifi = ble.wifiInfo {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(wifi.ssid).font(.caption.weight(.semibold)).foregroundStyle(.primary)
                         Text("密码：\(wifi.password.isEmpty ? "无" : wifi.password) · TCP \(wifi.host):16868").font(.caption2.monospaced()).foregroundStyle(.primary.opacity(0.55))
-                    }
+                    }.textSelection(.enabled).privacySensitive()
+                    Text("先在系统设置中加入该热点，保持蓝牙连接。返回后点「Wi-Fi 高速 OTA」，并允许本地网络访问。")
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
             }
             Text("提取能力等待目标仪表 BLE 读取协议验证。当前协议未提供已验证的闪存读取命令，因此提取按钮不会探测未知指令。")
@@ -523,7 +531,7 @@ struct DashboardView: View {
             }.buttonStyle(SecondaryButton()).disabled(firmwareDownloadTask != nil || ble.isBusy)
             Text("离线预览 TFT 2.5.15。可使用加载的 BIN（明文或 TEA 加密），也可直接选择解包后的 Out 文件夹。")
                 .font(.caption).foregroundStyle(.secondary)
-            if importedFirmwareIsEncrypted, let data = firmwareData, firmwareDownloadTask == nil {
+            if importedFirmwareIsEncrypted, let data = firmwareData, firmwareDownloadTask == nil, !ble.isWritingFirmware {
                 HStack {
                     Button("TEA 解密") { decrypt(data, variant: .tea) }.buttonStyle(SecondaryButton())
                     Button("XTEA 解密") { decrypt(data, variant: .xtea) }.buttonStyle(SecondaryButton())
@@ -533,7 +541,7 @@ struct DashboardView: View {
                     importedFirmwareIsEncrypted = false
                     ble.status = "已将文件作为明文编辑版；刷写前请选择 TEA 或 XTEA 加密。"
                 }.buttonStyle(SecondaryButton())
-            } else if let data = firmwareData, firmwareDownloadTask == nil {
+            } else if let data = firmwareData, firmwareDownloadTask == nil, !ble.isWritingFirmware {
                 HStack {
                     Button("TEA 加密刷写包") { encrypt(data, variant: .tea) }.buttonStyle(SecondaryButton())
                     Button("XTEA 加密刷写包") { encrypt(data, variant: .xtea) }.buttonStyle(SecondaryButton())
@@ -542,12 +550,15 @@ struct DashboardView: View {
             if let firmwareNote { Text(firmwareNote).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
             if firmwareData != nil {
                 HStack {
-                    Button { confirmingTFT = true; useTFTWiFiOTA = false; confirmationStage = 0; showWriteAlert = true } label: { Label("BLE 刷写", systemImage: "antenna.radiowaves.left.and.right") }.buttonStyle(PrimaryButton())
-                    Button { confirmingTFT = true; useTFTWiFiOTA = true; confirmationStage = 0; showWriteAlert = true } label: { Label("Wi-Fi 高速 OTA", systemImage: "wifi") }.buttonStyle(PrimaryButton()).disabled(ble.wifiInfo == nil)
+                    Button { confirmWrite(.tftBLE) } label: { Label("BLE 刷写", systemImage: "antenna.radiowaves.left.and.right") }.buttonStyle(PrimaryButton())
+                    Button { confirmWrite(.tftWiFi) } label: { Label("Wi-Fi 高速 OTA", systemImage: "wifi") }.buttonStyle(PrimaryButton()).disabled(ble.wifiInfo == nil)
                 }.disabled(!ble.authenticated || ble.isBusy || firmwareDownloadTask != nil)
-                if ble.isWritingFirmware { ProgressView(value: progress).tint(Color.ninebotAccent) }
-                if useTFTWiFiOTA && ble.wifiInfo != nil { Text("开始前先在 iPhone 设置中加入仪表热点；OTA 会通过 192.168.1.1:16868 执行。").font(.caption).foregroundStyle(.orange) }
-                if let eta = ble.estimatedRemaining { Text("预计剩余 \(Int(eta).formatted()) 秒").font(.caption.monospacedDigit()).foregroundStyle(Color.ninebotAccent) }
+                if !ble.authenticated && !ble.isWritingFirmware {
+                    Text("请先在「车辆」页连接仪表并认证。切换热点后若蓝牙已断开，请重新认证并读取热点。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                } else if ble.wifiInfo == nil && !ble.isBusy {
+                    Text("要使用 Wi-Fi，请先点「读取 TFT Wi-Fi」。").font(.footnote).foregroundStyle(.secondary)
+                }
             }
             if let rawBackupData {
                 Button {
@@ -572,7 +583,7 @@ struct DashboardView: View {
                 Button { importingTFT = false; isImporting = true } label: { Label("导入 DIS BIN", systemImage: "folder") }.buttonStyle(SecondaryButton()).disabled(firmwareDownloadTask != nil || ble.isBusy)
             }
             if disFirmwareData != nil {
-                Button { confirmingTFT = false; confirmationStage = 0; showWriteAlert = true } label: { Label("刷写 DIS 固件", systemImage: "arrow.triangle.2.circlepath") }.buttonStyle(PrimaryButton()).disabled(!ble.authenticated || ble.isBusy || firmwareDownloadTask != nil)
+                Button { confirmWrite(.disBLE) } label: { Label("刷写 DIS 固件", systemImage: "arrow.triangle.2.circlepath") }.buttonStyle(PrimaryButton()).disabled(!ble.authenticated || ble.isBusy || firmwareDownloadTask != nil)
             }
             if let disFirmwareNote { Text(disFirmwareNote).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
             Text("推荐资源会在加载时核对 SHA-256；刷写前仍须确认目标车型和板卡版本。完整实时读值诊断界面尚未移植。")
@@ -710,9 +721,12 @@ struct DashboardView: View {
 
     private var logCard: some View {
         Panel {
-            cardTitle("连接日志", subtitle: "BLE 状态与操作信息", icon: "text.alignleft")
-            if ble.logs.isEmpty { Text("暂无日志").font(.caption).foregroundStyle(.primary.opacity(0.45)) }
-            ForEach(Array(ble.logs.prefix(8).enumerated()), id: \.offset) { _, line in Text(line).font(.caption2.monospaced()).foregroundStyle(.primary.opacity(0.6)).frame(maxWidth: .infinity, alignment: .leading) }
+            cardTitle("诊断日志", subtitle: "仅保留本次运行最近 150 条记录", icon: "list.bullet.rectangle")
+            if ble.logs.isEmpty { Text("暂无日志").font(.caption).foregroundStyle(.secondary) }
+            ForEach(ble.logs.prefix(3)) { entry in DiagnosticRow(entry: entry) }
+            Button { showingLogs = true } label: {
+                Label("查看与复制日志（\(ble.logs.count)）", systemImage: "doc.on.doc")
+            }.buttonStyle(SecondaryButton()).disabled(ble.logs.isEmpty)
         }
     }
 
@@ -734,13 +748,22 @@ struct DashboardView: View {
         }
     }
 
+    private func confirmWrite(_ route: FirmwareRoute) {
+        let dis = route == .disBLE
+        guard let data = dis ? disFirmwareData : firmwareData else { return }
+        ble.log(.write, "\(route.rawValue) · 等待确认")
+        writeRequest = FirmwareWriteRequest(route: route, data: data, name: dis ? disFirmwareName : firmwareName,
+                                            profile: selectedProfile, connection: ble.connectionID,
+                                            hotspot: route == .tftWiFi ? ble.wifiInfo?.ssid : nil)
+    }
+
     private func importFirmware(_ result: Result<[URL], Error>) {
-        guard firmwareDownloadTask == nil, !ble.isBusy, !showingFirmwareCache else {
+        guard firmwareDownloadTask == nil, !ble.isBusy, !showingFirmwareCache, writeRequest == nil else {
             ble.status = "请结束当前操作后重新导入"
             return
         }
         let kind: FirmwareKind = importingTFT ? .tft : .dis
-        firmwareNotice = nil
+        ble.firmwareNotice = nil
         firmwareTransferName = nil
         firmwareMeter.progress = nil
         firmwareDownloadTask = Task { @MainActor in
@@ -750,13 +773,15 @@ struct DashboardView: View {
                 let imported = try await FirmwareReleaseDownloader.shared.importBIN(from: url, kind: kind)
                 try Task.checkCancellation()
                 loadFirmware(imported.data, fileName: url.lastPathComponent, kind: kind)
-                firmwareNotice = .success("已导入 \(url.lastPathComponent) · \(imported.source)")
+                ble.firmwareNotice = .success("已导入 \(url.lastPathComponent) · \(imported.source)")
+                ble.log(.download, "已导入 \(kind.rawValue.uppercased()) · \(imported.data.count) 字节")
             } catch is CancellationError {
-                firmwareNotice = .cancelled("导入已取消")
+                ble.firmwareNotice = .cancelled("导入已取消")
             } catch {
-                firmwareNotice = .failure("导入失败：\(error.localizedDescription)")
+                ble.firmwareNotice = .failure("导入失败：\(error.localizedDescription)")
+                ble.log(.download, "导入失败", failed: true)
             }
-            if let firmwareNotice { ble.status = firmwareNotice.message }
+            if let notice = ble.firmwareNotice { ble.status = notice.message }
         }
     }
 
@@ -803,7 +828,8 @@ struct DashboardView: View {
         }
         let route = FirmwareDownloadRoute(rawValue: firmwareDownloadRoute) ?? .default
         let profile = selectedProfile
-        firmwareNotice = nil
+        ble.firmwareNotice = nil
+        ble.log(.download, "加载 \(asset.kind.rawValue.uppercased()) · \(route.title)")
         firmwareTransferName = asset.displayName
         firmwareMeter.progress = nil
         firmwareDownloadTask = Task { @MainActor in
@@ -816,11 +842,14 @@ struct DashboardView: View {
                 guard selectedProfile == profile else { return }
                 loadFirmware(result.data, fileName: filename, kind: asset.kind, asset: asset)
                 ble.status = "已加载 \(asset.displayName) · \(result.source) · SHA-256 校验通过"
-                firmwareNotice = .success(ble.status)
+                ble.firmwareNotice = .success(ble.status)
+                ble.log(.download, "固件校验通过 · \(result.data.count) 字节")
             } catch is CancellationError {
-                firmwareNotice = .cancelled("下载已取消")
+                ble.firmwareNotice = .cancelled("下载已取消")
+                ble.log(.download, "已取消")
             } catch {
-                firmwareNotice = .failure(error.localizedDescription)
+                ble.firmwareNotice = .failure(error.localizedDescription)
+                ble.log(.download, "固件下载或校验失败", failed: true)
                 ble.status = error.localizedDescription
             }
         }
@@ -829,6 +858,118 @@ struct DashboardView: View {
     private func exportCurrent() {
         guard let firmwareData else { return }
         exportDocument = FirmwareDocument(data: firmwareData); exportName = firmwareName; showExport = true
+    }
+}
+
+private struct FirmwareWriteRequest: Identifiable {
+    let id = UUID()
+    let route: FirmwareRoute
+    let data: Data
+    let name: String
+    let profile: NinebotModelProfile?
+    let connection: UUID
+    let hotspot: String?
+}
+
+private struct FirmwareWriteConfirmation: View {
+    let request: FirmwareWriteRequest
+    let start: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var confirming = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("写入目标") {
+                    LabeledContent("方式", value: request.route.rawValue)
+                    LabeledContent("车型", value: request.profile?.displayName ?? "未选择，请手动核对")
+                    if let hotspot = request.hotspot {
+                        LabeledContent("仪表热点", value: hotspot).privacySensitive()
+                        Text("请确认 iPhone 已加入上面的热点，并允许本地网络访问。")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+                Section("固件文件") {
+                    Text(request.name).textSelection(.enabled)
+                    FirmwareFingerprint(data: request.data)
+                }
+                Section {
+                    Label("固件不匹配可能导致仪表无法启动。请核对车型、仪表板卡和固件版本，并保留原厂备份。", systemImage: "exclamationmark.triangle")
+                    Text("写入期间请勿切换 App、断开连接或关闭车辆电源。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                Section {
+                    Button("已核对型号及备份，继续") { confirming = true }
+                }
+            }
+            .navigationTitle("核对固件").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
+            .alert("最后确认写入固件？", isPresented: $confirming) {
+                Button("取消", role: .cancel) {}
+                Button("开始写入", role: .destructive, action: start)
+            } message: {
+                Text("将通过 \(request.route.rawValue) 写入 \(request.name)。开始后请勿断电或断开连接。")
+            }
+        }.tint(Color.ninebotAccent)
+    }
+}
+
+private struct DiagnosticRow: View {
+    let entry: DiagnosticEntry
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(entry.date.formatted(date: .omitted, time: .standard)).monospacedDigit()
+                Text(entry.area.rawValue).bold()
+                if entry.failed { Label("失败", systemImage: "exclamationmark.circle.fill").foregroundStyle(.red) }
+            }.font(.caption).foregroundStyle(.secondary)
+            Text(entry.message).font(.footnote).fixedSize(horizontal: false, vertical: true)
+        }.accessibilityElement(children: .combine)
+    }
+}
+
+private struct DiagnosticLogView: View {
+    @ObservedObject var ble: NinebotBLEController
+    @Environment(\.dismiss) private var dismiss
+    @State private var errorsOnly = false
+    @State private var clearing = false
+    @State private var copied = false
+
+    var body: some View {
+        let entries = errorsOnly ? ble.logs.filter(\.failed) : ble.logs
+        NavigationStack {
+            List {
+                Section {
+                    Toggle("仅显示失败", isOn: $errorsOnly)
+                    Button {
+                        UIPasteboard.general.string = ble.diagnosticReport(errorsOnly: errorsOnly)
+                        copied = true
+                    } label: {
+                        Label(copied ? "已复制" : "复制当前日志（\(entries.count)）", systemImage: copied ? "checkmark" : "doc.on.doc")
+                    }.disabled(entries.isEmpty)
+                } footer: {
+                    Text("复制内容包含应用及系统版本，按时间从早到晚排列。公开反馈前请再次检查个人信息。")
+                }
+                Section("最近记录") {
+                    if entries.isEmpty { Text(errorsOnly ? "暂无失败记录" : "暂无日志").foregroundStyle(.secondary) }
+                    ForEach(entries) { DiagnosticRow(entry: $0) }
+                }
+            }
+            .navigationTitle("诊断日志").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("清空", role: .destructive) { clearing = true }.disabled(ble.logs.isEmpty)
+                }
+                ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
+            }
+            .alert("清空本次运行的全部日志？", isPresented: $clearing) {
+                Button("清空全部", role: .destructive) { ble.clearLogs() }
+                Button("取消", role: .cancel) {}
+            }
+            .onChange(of: errorsOnly) { _ in copied = false }
+            .onChange(of: ble.logs.first?.id) { _ in copied = false }
+        }.tint(Color.ninebotAccent)
     }
 }
 
@@ -932,15 +1073,7 @@ struct DownloadActivity: View {
     }
 }
 
-private enum TransferNotice: Equatable {
-    case success(String), cancelled(String), failure(String)
-
-    var message: String {
-        switch self {
-        case .success(let text), .cancelled(let text), .failure(let text): return text
-        }
-    }
-
+private extension TransferNotice {
     var icon: Image {
         switch self {
         case .success: return Image(systemName: "checkmark.circle.fill")

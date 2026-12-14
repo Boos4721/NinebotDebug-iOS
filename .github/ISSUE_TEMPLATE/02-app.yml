@@ -1,0 +1,46 @@
+name: App 或 QEMU 问题
+description: 反馈模拟器、界面、下载、更新或闪退问题
+title: "[问题] "
+body:
+  - type: markdown
+    attributes:
+      value: 连接和刷写问题请使用「固件写入或连接失败」表单。公开截图、日志前请遮挡个人信息、车辆标识和密码。
+  - type: input
+    id: environment
+    attributes:
+      label: App 版本和构建号、设备、系统版本
+      placeholder: 2.9.3 (85) / iPhone 15 / iOS 18.5
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: 功能
+      options:
+        - QEMU 模拟器
+        - 固件下载、导入或缓存
+        - 应用更新或安装
+        - 界面与交互
+        - 闪退或其他
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 如涉及模拟器，请注明 BIN 或 Out、固件版本、实际 JIT 或 TCI 模式、是否播放开机动画和等待时间。下载问题请注明线路。
+    validations:
+      required: true
+  - type: textarea
+    id: results
+    attributes:
+      label: 预期结果和实际现象
+      description: 可附报错原文或已遮挡隐私的截图，说明是否每次都会发生。
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 相关诊断日志（可选）
+      description: 从「控制与设置 → 诊断日志」复制相关片段，检查后再提交。请勿附上固件、签名文件或密钥。
+      render: text

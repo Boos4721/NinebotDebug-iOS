@@ -150,9 +150,9 @@ final class NinebotPairingTests: XCTestCase {
     }
 }
 
-@MainActor
-final class BFGReadTests: XCTestCase {
-    private func authenticatedDashboard() async throws -> (PairingDashboard, Encryption2) {
+extension XCTestCase {
+    @MainActor
+    func authenticatedDashboard() async throws -> (PairingDashboard, Encryption2) {
         let password = Data(repeating: 0xAB, count: 16)
         let dashboard = try PairingDashboard(storedKey: password)
         dashboard.controller.readBFG()
@@ -168,7 +168,10 @@ final class BFGReadTests: XCTestCase {
         XCTAssertTrue(dashboard.controller.authenticated)
         return (dashboard, session)
     }
+}
 
+@MainActor
+final class BFGReadTests: XCTestCase {
     private func respondToRead(_ dashboard: PairingDashboard, session: Encryption2, includeVoltage: Bool) async throws {
         let requests: [[UInt8]] = [[0x10, 0, 1], [0x10, 2, 1], [0x10, 0x1C, 2], [1, 0x92, 2]]
         let replies: [[UInt8]] = [[0x52], [86], [0xB4, 0x5F], [0x03, 0xAB]]
@@ -225,7 +228,7 @@ final class BFGReadTests: XCTestCase {
 }
 
 @MainActor
-private final class PairingDashboard {
+final class PairingDashboard {
     struct SavedKey: Equatable {
         let password: Data
         let device: String
@@ -239,10 +242,11 @@ private final class PairingDashboard {
     private let keyStoreAvailable: Bool
     private let storedKey: Data?
     private(set) var writes: [Data] = []
+    var onWrite: ((Data) throws -> Void)?
     private(set) var saved: [SavedKey] = []
     lazy var controller = NinebotBLEController(loadPairingKey: { [unowned self] device in
         device == id.uuidString ? storedKey : nil
-    }) { [unowned self] password, device in
+    }, tftPacketInterval: .zero) { [unowned self] password, device in
         guard keyStoreAvailable else { throw NinebotError.bluetooth("无法安全保存配对密钥") }
         saved.append(SavedKey(password: password, device: device))
     }
@@ -257,7 +261,10 @@ private final class PairingDashboard {
 
     func identify() async throws {
         let nextWrite = writes.count + 1
-        controller.startHandshake(deviceID: id, deviceName: name) { [unowned self] in writes.append($0) }
+        controller.startHandshake(deviceID: id, deviceName: name) { [unowned self] wire in
+            writes.append(wire)
+            try onWrite?(wire)
+        }
         try await waitForWrites(nextWrite)
         // Generated with the upstream Android NinebotEncryption2 at 037ce5db.
         XCTAssertEqual(writes.last, Data([0x5A, 0xA5, 0x00, 0xC8, 0xB5, 0x4B, 0xEF, 0x00, 0x00, 0x62, 0xFF, 0x00, 0x00]))
@@ -336,8 +343,8 @@ private final class PairingDashboard {
         try await wait("等待电池信息读取结束") { !controller.isReadingBFG }
     }
 
-    private func wait(_ description: String, until predicate: () -> Bool) async throws {
-        let deadline = ContinuousClock.now + .seconds(5)
+    func wait(_ description: String, timeout: Duration = .seconds(5), until predicate: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + timeout
         while !predicate() {
             guard ContinuousClock.now < deadline else { throw NinebotError.bluetooth("\(description)超时") }
             try await Task.sleep(for: .milliseconds(10))

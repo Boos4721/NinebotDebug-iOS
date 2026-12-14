@@ -1,0 +1,62 @@
+name: 固件写入或连接失败
+description: 反馈 TFT Wi-Fi、蓝牙刷写、配对或仪表连接问题
+title: "[连接与刷写] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请按已经发生的情况填写，无需为复现问题再次刷写。写入中请保持供电稳定。
+        Issue 对外公开，请勿上传固件、配对密钥、完整车架号、序列号、热点名或密码。
+  - type: input
+    id: environment
+    attributes:
+      label: App 版本和构建号、设备、系统版本
+      description: 在「控制与设置 → 应用更新」查看版本。
+      placeholder: 2.9.3 (85) / iPhone 15 / iOS 18.5
+    validations:
+      required: true
+  - type: input
+    id: dashboard
+    attributes:
+      label: 车型、仪表型号和当前固件版本
+      placeholder: 型号不清楚时可填「未知」，请勿填写序列号
+    validations:
+      required: true
+  - type: dropdown
+    id: transport
+    attributes:
+      label: 出问题的操作
+      options:
+        - 扫描、连接或认证
+        - TFT Wi-Fi OTA
+        - TFT 蓝牙刷写
+        - DIS 蓝牙刷写
+    validations:
+      required: true
+  - type: dropdown
+    id: stage
+    attributes:
+      label: 最后到达的步骤
+      options:
+        - 扫描、连接或认证
+        - 读取热点或加入 Wi-Fi
+        - 按钮不可用或未出现最后确认
+        - 连接仪表或初始化（BEGIN）
+        - 传输或重传（WRITE）
+        - 校验（CRC）或重启
+        - 无法判断
+    validations:
+      required: true
+  - type: textarea
+    id: symptoms
+    attributes:
+      label: 操作步骤、预期结果和实际现象
+      description: 如涉及写入，请附固件来源与版本、停止时的百分比及报错原文。Wi-Fi 请说明是否允许本地网络、返回 App 时蓝牙是否仍已认证。
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 相关诊断日志（可选）
+      description: 在「控制与设置 → 诊断日志」复制。请先检查内容，只保留问题发生前后的记录。
+      render: text
