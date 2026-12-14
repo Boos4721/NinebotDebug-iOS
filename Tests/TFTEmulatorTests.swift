@@ -6,6 +6,15 @@ import UIKit
 
 private extension XCTestCase {
     @MainActor
+    func makeTestWindow() throws -> UIWindow {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIViewController()
+        window.isHidden = false
+        return window
+    }
+
+    @MainActor
     func attachPage(_ view: UIView, name: String) {
         let rendered = UIGraphicsImageRenderer(bounds: view.bounds).image { _ in
             XCTAssertTrue(view.drawHierarchy(in: view.bounds, afterScreenUpdates: true))
@@ -173,12 +182,9 @@ final class TFTEmulatorTests: XCTestCase {
     func testBootAndRestartDashboardFromBINAndOutFolder() async throws {
         let emulator = TFTEmulator()
         defer { emulator.stop() }
-        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-        let window = UIWindow(windowScene: scene)
-        let root = UIViewController()
-        window.rootViewController = root
-        window.isHidden = false
+        let window = try makeTestWindow()
         defer { window.isHidden = true }
+        let root = try XCTUnwrap(window.rootViewController)
         let rootFolder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: rootFolder) }
         let out = rootFolder.appendingPathComponent("Out", isDirectory: true)
@@ -274,6 +280,7 @@ final class TFTEmulatorTests: XCTestCase {
         controls.setSpeed(100)
         let fullSpeed = try await waitForChange(dial, from: speed, settle: true)
         attachPage(page, name: "Page_100")
+        try await attachFullscreen(emulator)
         controls.setClock(minutes: 23 * 60 + 59)
         controls.runDemo()
         let start = ContinuousClock.now
@@ -295,6 +302,23 @@ final class TFTEmulatorTests: XCTestCase {
         controls.toggle(.charging)
         _ = try await waitForChange(dial, from: try XCTUnwrap(emulator.screen), settle: true)
         attachPage(page, name: "Page_charge")
+    }
+
+    @MainActor
+    private func attachFullscreen(_ emulator: TFTEmulator) async throws {
+        let window = try makeTestWindow()
+        defer { window.isHidden = true }
+        let root = try XCTUnwrap(window.rootViewController)
+        let host = UIHostingController(rootView: TFTFullscreen(controls: emulator.controls, display: emulator.display, close: {}))
+        root.addChild(host)
+        root.view.addSubview(host.view)
+        host.didMove(toParent: root)
+        for (layout, height) in [("wide", 700), ("compact", 480)] {
+            host.view.frame = CGRect(x: 0, y: 60, width: 320, height: height)
+            host.view.layoutIfNeeded()
+            try await Task.sleep(for: .milliseconds(50))
+            attachPage(host.view, name: "Fullscreen_\(layout)")
+        }
     }
 
     /// Require content across both sides of the panel and the status bars, not just a splash logo.
@@ -601,12 +625,9 @@ final class TFTControlsTests: XCTestCase {
         controls.connect()
         controls.setSpeed(61)
         // UIKit-backed controls such as sliders need a live window to render.
-        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-        let window = UIWindow(windowScene: scene)
-        let root = UIViewController()
-        window.rootViewController = root
-        window.isHidden = false
+        let window = try makeTestWindow()
         defer { window.isHidden = true }
+        let root = try XCTUnwrap(window.rootViewController)
         for tab in TFTDebugPanel.Tab.allCases {
             let panel = TFTDebugPanel(controls: controls, tab: tab).padding(12).background(Color(uiColor: .systemBackground))
             let host = UIHostingController(rootView: panel)

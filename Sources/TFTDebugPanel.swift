@@ -1,5 +1,46 @@
 import SwiftUI
 
+private let tftSpeedPresets: [(speed: Int, key: KeyEquivalent)] = [(0, "0"), (60, "6"), (61, "7"), (100, "9")]
+
+struct TFTDebugMenu: View {
+    @ObservedObject var controls: TFTControls
+
+    var body: some View {
+        Menu {
+            Button { controls.runDemo() } label: { Label("一键演示 · 100 km/h", systemImage: "play.fill") }
+            Button { controls.reset() } label: { Label("停止演示并归零", systemImage: "arrow.counterclockwise") }
+            Menu("手把按键") {
+                ForEach(TFTKey.allCases, id: \.self) { key in
+                    Button(key.rawValue) { controls.press(key) }
+                }
+            }
+            Section("快捷车速") {
+                ForEach(tftSpeedPresets, id: \.speed) { preset in
+                    Button("\(preset.speed) km/h") { controls.setSpeed(preset.speed) }
+                }
+            }
+            Section {
+                option("左转向", .left)
+                option("右转向", .right)
+                option("刹车", .brake)
+                option("充电动画", .charging)
+                option("模拟播放", .music)
+                option("模拟来电", .incoming)
+            }
+        } label: {
+            Label("调试", systemImage: "slider.horizontal.3")
+        }
+        .menuOrder(.fixed)
+        .accessibilityIdentifier("tft.debugMenu")
+    }
+
+    private func option(_ title: String, _ key: TFTProperty) -> some View {
+        Toggle(title, isOn: Binding(get: { controls.isOn(key) }, set: { on in
+            if controls.isOn(key) != on { controls.toggle(key) }
+        }))
+    }
+}
+
 struct TFTDebugPanel: View {
     enum Tab: String, CaseIterable {
         case keypad = "手把", drive = "行驶", lights = "状态", vehicle = "数据", phone = "手机"
@@ -84,10 +125,10 @@ struct TFTDebugPanel: View {
             slider(controls.targetSpeed == nil ? "车速" : "目标车速", controls.targetSpeed ?? controls.value(.speed),
                    0...1200, "km/h", scale: 0.1, digits: 1, controls.moveSpeedSlider)
             HStack(spacing: 6) {
-                ForEach([0, 60, 61, 100], id: \.self) { speed in
-                    Button("\(speed)") { controls.setSpeed(speed) }
-                        .buttonStyle(TFTButtonStyle(selected: controls.value(.speed) == speed * 10))
-                        .keyboardShortcut(speed == 61 ? "7" : speed == 60 ? "6" : speed == 100 ? "9" : "0")
+                ForEach(tftSpeedPresets, id: \.speed) { preset in
+                    Button("\(preset.speed)") { controls.setSpeed(preset.speed) }
+                        .buttonStyle(TFTButtonStyle(selected: controls.value(.speed) == preset.speed * 10))
+                        .keyboardShortcut(preset.key)
                 }
             }
             let gears = TFTGear.allCases.filter(controls.available)

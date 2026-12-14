@@ -287,8 +287,10 @@ struct TFTEmulatorView: View {
                 let previewHeight = min(availableWidth * 480 / 854, max(90, geometry.size.height * 0.37))
                 VStack(spacing: 0) {
                     status.padding(.bottom, 6)
-                    preview.clipShape(RoundedRectangle(cornerRadius: 14))
-                        .frame(height: max(0, previewHeight))
+                    if !expanded {
+                        preview.clipShape(RoundedRectangle(cornerRadius: 14))
+                            .frame(height: max(0, previewHeight))
+                    }
                     ScrollView {
                         VStack(alignment: .leading, spacing: 16) {
                             if case let .failed(reason) = emulator.phase {
@@ -303,23 +305,20 @@ struct TFTEmulatorView: View {
                 }.padding(.horizontal, 16).frame(maxWidth: 900).frame(maxWidth: .infinity)
                 .opacity(expanded ? 0 : 1).allowsHitTesting(!expanded).accessibilityHidden(expanded)
                 if expanded {
-                    let portrait = geometry.size.height > geometry.size.width
-                    ZStack(alignment: .topTrailing) {
-                        Color.black.ignoresSafeArea()
-                        preview.frame(width: portrait ? geometry.size.height : geometry.size.width,
-                                      height: portrait ? geometry.size.width : geometry.size.height)
-                            .rotationEffect(.degrees(portrait ? 90 : 0))
-                            .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
-                        Button { expanded = false } label: {
-                            Image(systemName: "xmark.circle.fill").font(.title).foregroundStyle(.white, .black.opacity(0.6)).padding()
-                        }.accessibilityLabel("退出全屏")
-                    }
+                    TFTFullscreen(controls: emulator.controls, display: emulator.display) { expanded = false }
                 }
             }
             .navigationTitle("TFT 模拟器")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(expanded ? .hidden : .visible, for: .navigationBar)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+            .toolbar {
+                if emulator.phase == .running && !expanded {
+                    ToolbarItem(placement: .navigationBarLeading) {
+                        TFTDebugMenu(controls: emulator.controls).labelStyle(.titleOnly)
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
+            }
         }
         .sheet(item: $screenshot) { TFTShareView(image: $0.image) }
         .onChange(of: emulator.phase) { if $0 != .running { expanded = false } }
@@ -337,6 +336,48 @@ struct TFTEmulatorView: View {
         }
         .onDisappear { emulator.stop() }
         .onChange(of: scenePhase) { if $0 == .background { emulator.stop() } }
+    }
+}
+
+struct TFTFullscreen: View {
+    let controls: TFTControls
+    let display: TFTDisplay
+    let close: () -> Void
+
+    var body: some View {
+        GeometryReader { geometry in
+            let size = geometry.size
+            let portrait = size.height > size.width
+            let width = max(size.width, size.height)
+            let height = min(size.width, size.height)
+            // Put controls in the unused margin, never over the LCD.
+            let wide = width * 480 > height * 854
+            let layout = wide ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+            let strip = wide ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+            layout {
+                TFTPreview(display: display, active: false, startedAt: .now)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                strip {
+                    Button(action: close) { Image(systemName: "xmark.circle.fill").frame(width: 48, height: 44) }
+                        .accessibilityLabel("退出全屏")
+                    TFTDebugMenu(controls: controls).labelStyle(.iconOnly).frame(width: 48, height: 44)
+                    Spacer(minLength: 0)
+                    key(.up, "chevron.up")
+                    key(.confirm, "checkmark.circle.fill")
+                    key(.down, "chevron.down")
+                    key(.back, "arrow.uturn.backward")
+                }.tint(.white).font(.title2)
+            }
+            .frame(width: width, height: height)
+            .rotationEffect(.degrees(portrait ? 90 : 0))
+            .position(x: size.width / 2, y: size.height / 2)
+        }.background(Color.black.ignoresSafeArea())
+    }
+
+    private func key(_ key: TFTKey, _ icon: String) -> some View {
+        Button { controls.press(key) } label: {
+            Image(systemName: icon).frame(width: 48, height: 44).contentShape(Rectangle())
+        }.accessibilityLabel(key.rawValue)
     }
 }
 
