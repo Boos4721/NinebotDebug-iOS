@@ -14,9 +14,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-tft
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
       - name: Validate release automation and firmware assets
         run: |
           python3 -m unittest discover -s Tests -p 'test_*.py' -v

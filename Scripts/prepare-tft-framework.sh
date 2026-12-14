@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Keep Xcode's target SDK flags out of the host tools used by Meson and QEMU.
-export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+export PATH="${TFT_TOOLS_BIN:+$TFT_TOOLS_BIN:}/opt/homebrew/bin:/usr/local/bin:$PATH"
 root=${TFT_QEMU_BUILD_ROOT:-$SRCROOT/build/tft-qemu}
 name=NinebotTFTQEMU
 output="$BUILT_PRODUCTS_DIR/$name.framework"

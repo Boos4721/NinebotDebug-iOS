@@ -3,18 +3,20 @@ description: Install native build tools and cache only the verified upstream arc
 runs:
   using: composite
   steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
     - name: Install build tools
       shell: bash
       run: |
-        for tool in meson ninja cmake pkg-config python3; do
-          if ! command -v "$tool" >/dev/null; then
-            case "$tool" in
-              pkg-config) brew install pkgconf ;;
-              python3) brew install python ;;
-              *) brew install "$tool" ;;
-            esac
-          fi
-        done
+        # Installing Meson via Homebrew also tries to rebuild and relink the runner's Python.
+        tools="$RUNNER_TEMP/tft-tools"
+        python3 -m venv "$tools"
+        "$tools/bin/python" -m pip install --only-binary=:all: meson==1.12.1 ninja==1.13.0
+        echo "$tools/bin" >> "$GITHUB_PATH"
+        echo "TFT_TOOLS_BIN=$tools/bin" >> "$GITHUB_ENV"
+        command -v cmake >/dev/null || brew install cmake
+        command -v pkg-config >/dev/null || brew install pkgconf
     - uses: actions/cache@v4
       with:
         path: build/tft-qemu/downloads
