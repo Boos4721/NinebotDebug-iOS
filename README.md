@@ -14,7 +14,9 @@
 
 已安装的用户可在「控制与设置 → 应用更新」检查版本。需要旧版时，在[历史版本](https://github.com/Boos4721/NinebotDebug-iOS/releases?q=ios-v)中选择 `ios-v` 开头的标签，展开 **Assets** 下载 `.ipa`。`upstream-` 开头的条目是同步的上游资源。
 
-源码版的「应用更新」会显示本机版本号和构建号，读取正式发布页的 `ios-update.json` 并按构建号比较。检查失败时会标明缓存或提示重试。2.9.1 及更早版本仍从固件清单检查更新。
+从 2.9.2 起，「应用更新」会显示本机版本号和构建号，读取正式发布页的 `ios-update.json` 并按构建号比较。检查失败时会标明缓存或提示重试。2.9.1 及更早版本仍从固件清单检查更新。
+
+**主线新增的下载进度**　「应用更新 → 下载 IPA」可在 App 内查看进度、取消下载。SHA-256 与发布页一致后，点「保存 IPA 到文件」，再自行签名安装。「浏览器下载」仍提供 GitHub 和备用线路。固件下载时，页面底部会显示线路、已下载大小和百分比。遇到未提供总大小的文件，只显示已下载大小。
 
 <details>
 <summary>下载较慢、拿到旧包或想核对文件？</summary>
@@ -37,9 +39,9 @@ shasum -a 256 -c NinebotDebug-iOS-unsigned.ipa.sha256
 | 固件 | 按车型下载 DIS / TFT 固件，导入或导出 BIN，进行 TEA / XTEA 转换。可用 QEMU 离线预览 TFT，支持蓝牙 IAP 和 TFT Wi-Fi OTA。 |
 | 控制与设置 | 切换外观、查看日志、检查更新。MZMIX2024 还提供灯光、转把和功率相关功能。 |
 
-**选择固件**　App 按需下载[固件目录](FirmwareAssets/)中的文件，校验大小和 SHA-256 后缓存在本机。清单可独立更新，点「刷新固件列表」即可获取。使用 TFT 2.5.15 原厂版、优化版或小米主题时，可在「固件」页选择「通用 TFT」。
+**选择固件**　App 按需下载[固件目录](FirmwareAssets/)中的文件，校验大小和 SHA-256 后缓存在本机。清单可在「固件下载」里单独刷新。使用 TFT 2.5.15 原厂版、优化版或小米主题时，可在「固件」页选择「通用 TFT」。
 
-**管理缓存（源码版）**　在「固件 → 管理缓存」查看下载和导入的 BIN、总大小及校验值。点「加载」可离线恢复到对应的 TFT 或 DIS 栏。下载的固件需先选择匹配的车型，清单中已移除的固件仍可导出或删除。导入文件按仪表类型和内容去重，同名的不同版本会分别保留。2.9.1 及更早版本的下载缓存可以沿用，之前手动导入的文件需重新导入一次。
+**管理缓存（2.9.2 起）**　在「固件 → 管理缓存」查看下载和导入的 BIN、总大小及校验值。点「加载」可离线恢复到对应的 TFT 或 DIS 栏。下载的固件需先选择匹配的车型，清单中已移除的固件仍可导出或删除。导入文件按仪表类型和内容去重，同名的不同版本会分别保留。2.9.1 及更早版本的下载缓存可以沿用，之前手动导入的文件需重新导入一次。
 
 加载和导出前会重新校验 SHA-256。删除只影响缓存副本，原文件、已导出的备份及当前加载的内容会保留。iOS 可能自动清理缓存，请用「导出 BIN」把重要文件另存到「文件」App。
 
@@ -47,7 +49,7 @@ shasum -a 256 -c NinebotDebug-iOS-unsigned.ipa.sha256
 
 **功能边界**　当前没有经过验证的 TFT 闪存读取协议，「提取仪表固件」会提示暂不支持。TEA / XTEA 转换只处理已有文件。模拟器测试无法验证实际车辆的蓝牙连接、配对和固件写入。
 
-### 读取 BFG 电池计量（源码版）
+### 读取 BFG 电池计量（2.9.2 起）
 
 连接并认证后，打开「车辆 → BFG 电池计量 → 读取电池信息」。页面分别显示剩余电量、容量档位、档位标称容量和模块上报容量。BFG 标称电压和仪表电压配置都是配置值，两者不一致时会提示核对。仪表没有回应时仍会显示成功读取的 BFG 数据。
 
@@ -111,4 +113,6 @@ Scripts/package-ios-source.sh
 
 推送分支会触发[构建和测试](.github/workflows/ios-build.yml)。发布时同步更新 `Info.plist` 与 [package_firmware.json](package_firmware.json) 的版本和说明，再推送 `ios-v` 加版本号的标签，由[发布流程](.github/workflows/ios-release.yml)生成 IPA、校验文件及对应源码包。
 
-本项目用 SwiftUI 和 CoreBluetooth 移植自 [EVWD1337/NinebotDebug](https://github.com/EVWD1337/NinebotDebug)，车型与固件初始基线为 `d5161aa`。[Release 同步任务](.github/workflows/sync-upstream-releases.yml)每六小时镜像上游发布，[主线固件同步任务](.github/workflows/sync-upstream-firmware.yml)每六小时校验并同步上游 `app/src/main/assets` 中经过审核的 BIN。发现上游新增但尚未登记的 BIN 时，任务会停止并提示补充型号、哈希和加密状态，不会自动把未知固件放进发布包。详见[许可证](LICENSE)和[第三方声明](THIRD_PARTY_NOTICES.md)。
+本项目用 SwiftUI 和 CoreBluetooth 移植自 [EVWD1337/NinebotDebug](https://github.com/EVWD1337/NinebotDebug)，车型与固件初始基线为 `d5161aa`。详见[许可证](LICENSE)和[第三方声明](THIRD_PARTY_NOTICES.md)。
+
+[主线固件同步任务](.github/workflows/sync-upstream-firmware.yml)每六小时解析一次上游 `main`，在同一提交上核对 `app/src/main/assets` 下的 BIN。新文件或内容变更需先在 [Scripts/upstream-firmware.json](Scripts/upstream-firmware.json) 登记车型、大小、SHA-256 和加密状态。可用 `python3 Scripts/sync-upstream-firmware.py --dry-run` 预览变化。校验失败时保留现有固件和清单。[Release 同步任务](.github/workflows/sync-upstream-releases.yml)单独镜像上游发布。

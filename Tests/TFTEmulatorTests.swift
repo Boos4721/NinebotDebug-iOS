@@ -28,6 +28,47 @@ private extension XCTestCase {
     }
 }
 
+@MainActor
+final class DashboardPresentationTests: XCTestCase {
+    func testDownloadLayouts() async throws {
+        let window = try makeTestWindow()
+        defer { window.isHidden = true }
+        let root = try XCTUnwrap(window.rootViewController)
+        let cases: [(String, ColorScheme, DynamicTypeSize, DownloadProgress)] = [
+            ("Light", .light, .large, DownloadProgress(route: .github, received: 2_480_000, total: 4_000_000)),
+            ("Dark", .dark, .large, DownloadProgress(route: .ghProxyCom, received: 640_000, total: nil)),
+            ("LargeText", .light, .accessibility2, DownloadProgress(route: .ghProxyCDN, received: 983_000, total: 1_000_000))
+        ]
+        for (name, scheme, size, progress) in cases {
+            let meter = DownloadMeter()
+            meter.progress = progress
+            let preview = VStack(spacing: 18) {
+                DashboardHeader(title: "固件管理", symbol: "cpu", status: "通用 TFT")
+                Panel {
+                    DownloadActivity(meter: meter, title: "TFT 2.5.15 原厂优化版 · tft_2.5.15_firmware_optimize.bin",
+                                     preparing: "检查本地缓存", cancel: {})
+                }
+            }.padding(16).background(Color(uiColor: .systemGroupedBackground))
+                .environment(\.colorScheme, scheme).dynamicTypeSize(size)
+            let host = UIHostingController(rootView: preview)
+            host.overrideUserInterfaceStyle = scheme == .dark ? .dark : .light
+            root.addChild(host)
+            let bounds = host.sizeThatFits(in: CGSize(width: 320, height: CGFloat.greatestFiniteMagnitude))
+            XCTAssertLessThanOrEqual(bounds.width, 320)
+            XCTAssertGreaterThan(bounds.height, 100)
+            host.view.frame = CGRect(origin: .zero, size: bounds)
+            root.view.addSubview(host.view)
+            host.didMove(toParent: root)
+            host.view.layoutIfNeeded()
+            try await Task.sleep(for: .milliseconds(50))
+            attachPage(host.view, name: "Download_\(name)")
+            host.willMove(toParent: nil)
+            host.view.removeFromSuperview()
+            host.removeFromParent()
+        }
+    }
+}
+
 final class TFTEmulatorTests: XCTestCase {
     func testJITPreferenceAndFallback() throws {
         var attempts: [TFTExecutionMode] = []

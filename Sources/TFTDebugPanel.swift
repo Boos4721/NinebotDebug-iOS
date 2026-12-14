@@ -49,6 +49,7 @@ struct TFTDebugPanel: View {
     @ObservedObject var controls: TFTControls
     @State private var tab = Tab.keypad
     @State private var clock = Date()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(controls: TFTControls, tab: Tab = .keypad) {
         self.controls = controls
@@ -77,13 +78,16 @@ struct TFTDebugPanel: View {
             Picker("调试面板", selection: $tab) {
                 ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }.pickerStyle(.segmented)
-            switch tab {
-            case .keypad: keypad
-            case .drive: drive
-            case .lights: lights
-            case .vehicle: vehicle
-            case .phone: phone
-            }
+            Group {
+                switch tab {
+                case .keypad: keypad
+                case .drive: drive
+                case .lights: lights
+                case .vehicle: vehicle
+                case .phone: phone
+                }
+            }.transition(.opacity)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: tab)
         }
     }
 
@@ -262,14 +266,16 @@ struct TFTDebugPanel: View {
 
 private struct TFTButtonStyle: ButtonStyle {
     let selected: Bool
+    @Environment(\.colorScheme) private var colorScheme
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.75)
-            .foregroundStyle(selected ? Color.black : Color.primary)
+            .foregroundStyle(selected ? (colorScheme == .dark ? Color.black : .white) : .primary)
             .frame(maxWidth: .infinity, minHeight: 46)
-            .background(selected ? Color.cyan : Color(uiColor: .secondarySystemBackground),
-                        in: RoundedRectangle(cornerRadius: 12))
+            .background(selected ? Color.ninebotAccent : Color(uiColor: .secondarySystemBackground),
+                        in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .contentShape(Rectangle())
-            .opacity(configuration.isPressed ? 0.58 : 1)
+            .modifier(PressFeedback(pressed: configuration.isPressed))
     }
 }

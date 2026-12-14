@@ -122,33 +122,44 @@ struct DashboardView: View {
             TabView {
                 ScrollView {
                     VStack(spacing: 18) {
-                        header
+                        DashboardHeader(title: "车辆诊断", symbol: "scooter", status: connectionStatus)
                         connectionCard
-                        if let serial = ble.identitySerial { identityCard(serial) }
+                        if let serial = ble.identitySerial { identityCard(serial).transition(.opacity) }
                         bfgCard
                         vehicleDiagnosticsCard
                         footer
-                    }.padding(16)
+                    }.frame(maxWidth: 720).padding(16)
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: ble.identitySerial)
                 }
+                .background(Color(uiColor: .systemGroupedBackground))
                 .tabItem { Label("车辆", systemImage: "scooter") }
 
                 ScrollView {
-                    VStack(spacing: 18) { header; modelProfileCard; firmwareDownloadCard; tftCard; disCard; footer }.padding(16)
+                    VStack(spacing: 18) {
+                        DashboardHeader(title: "固件管理", symbol: "cpu", status: selectedProfile?.rawValue ?? "尚未选择车型")
+                        modelProfileCard
+                        firmwareDownloadCard
+                        tftCard
+                        disCard
+                        footer
+                    }.frame(maxWidth: 720).padding(16)
                 }
+                .background(Color(uiColor: .systemGroupedBackground))
                 .safeAreaInset(edge: .bottom, spacing: 0) { firmwareActivity }
                 .tabItem { Label("固件", systemImage: "cpu") }
 
                 ScrollView {
                     VStack(spacing: 18) {
-                        header
+                        DashboardHeader(title: "控制与设置", symbol: "slider.horizontal.3", status: "版本 \(RemoteUpdateInfo.currentVersion)")
                         if selectedProfile == .mzmix2024 { lightingCard; pBreathCard; powerPeakCard; throttleCard }
                         rgbCard
                         themeCard
                         remoteSettingsCard
                         logCard
                         footer
-                    }.padding(16)
+                    }.frame(maxWidth: 720).padding(16)
                 }
+                .background(Color(uiColor: .systemGroupedBackground))
                 .tabItem { Label("控制与设置", systemImage: "slider.horizontal.3") }
             }
             .background(Color(uiColor: .systemBackground).ignoresSafeArea())
@@ -240,15 +251,12 @@ struct DashboardView: View {
         }
     }
 
-    private var header: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 5) {
-                Text("NINEBOT / TFT LAB").font(.system(size: 11, weight: .bold, design: .rounded)).tracking(2).foregroundStyle(Color.ninebotAccent)
-                Text("仪表维护工具").font(.system(size: 27, weight: .bold, design: .rounded)).foregroundStyle(.primary)
-            }
-            Spacer()
-            Image(systemName: "waveform.path.ecg.rectangle").font(.system(size: 28)).foregroundStyle(Color.ninebotAccent).padding(13).background(Color.ninebotAccent.opacity(0.12), in: RoundedRectangle(cornerRadius: 16))
-        }.padding(.top, 6)
+    private var connectionStatus: String {
+        if ble.isHandshaking { return "正在认证" }
+        if ble.authenticated { return "已连接 · 已认证" }
+        if ble.identitySerial != nil { return "已连接 · 等待认证" }
+        if ble.isScanning { return "正在扫描 · \(ble.devices.count) 台设备" }
+        return "等待连接"
     }
 
     private var connectionCard: some View {
@@ -278,13 +286,13 @@ struct DashboardView: View {
                             Text("\(device.rssi) dBm").font(.caption.monospacedDigit()).foregroundStyle(Color.ninebotAccent)
                             Image(systemName: "chevron.right").font(.caption).foregroundStyle(.primary.opacity(0.35))
                         }.padding(11).background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 12))
-                    }.buttonStyle(.plain)
+                    }.buttonStyle(DeviceButtonStyle())
                 }
             }
             HStack {
                 Button { ble.loginWithSavedKey() } label: { Label("使用保存密钥认证", systemImage: "key.fill") }.buttonStyle(SecondaryButton()).disabled(ble.identitySerial == nil || ble.isHandshaking || ble.isBusy)
                 Button { ble.pairTemporarily() } label: { Label("临时配对", systemImage: "link") }.buttonStyle(SecondaryButton()).disabled(ble.identitySerial == nil || ble.isHandshaking || ble.isBusy)
-                Button { ble.disconnect() } label: { Image(systemName: "xmark.circle") }.buttonStyle(SecondaryButton())
+                Button { ble.disconnect() } label: { Image(systemName: "xmark.circle") }.buttonStyle(SecondaryButton()).accessibilityLabel("断开连接")
             }
         }
     }
@@ -298,16 +306,57 @@ struct DashboardView: View {
 
     private var modelProfileCard: some View {
         Panel {
-            cardTitle("车型与固件范围", subtitle: "识别后自动建议；2PDA 等共用编码请手动确认", icon: "scooter")
-            Picker("车型配置", selection: $selectedProfile) {
-                Text("请选择车型").tag(nil as NinebotModelProfile?)
-                ForEach(NinebotModelProfile.allCases) { profile in
-                    Text(profile.rawValue).tag(Optional(profile))
+            cardTitle("车型与固件范围", subtitle: "2PDA 等共用编码需手动确认车型", icon: "scooter")
+            LabeledContent("车型") {
+                Picker("车型配置", selection: $selectedProfile) {
+                    Text("请选择车型").tag(nil as NinebotModelProfile?)
+                    ForEach(NinebotModelProfile.allCases) { profile in
+                        Text(profile.rawValue).tag(Optional(profile))
+                    }
+                }.pickerStyle(.menu).labelsHidden().tint(Color.ninebotAccent).frame(minHeight: 44)
+            }
+            Group {
+                if let selectedProfile {
+                    HStack(spacing: 12) {
+                        firmwareCount(.tft, for: selectedProfile, icon: "display")
+                        firmwareCount(.dis, for: selectedProfile, icon: "gauge.with.dots.needle.67percent")
+                    }.transition(.opacity)
+                } else {
+                    Text("请对照车辆铭牌和仪表板卡选择车型。")
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
-            }.pickerStyle(.menu).tint(Color.ninebotAccent)
-            Text(selectedProfile.map { "当前配置：\($0.rawValue) · DIS \($0.disFirmware.count) 个 · TFT \($0.tftFirmware.count) 个" } ?? "已识别车型编码共用或未知；请确认车辆铭牌和仪表板卡后手动选择。")
-                .font(.caption).foregroundStyle(.primary.opacity(0.55))
+            }.animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: selectedProfile)
         }
+    }
+
+    private func firmwareCount(_ kind: FirmwareKind, for profile: NinebotModelProfile, icon: String) -> some View {
+        let count = firmwareCatalog.manifest.items(for: profile, kind: kind).count
+        return HStack {
+            Label(kind.rawValue.uppercased(), systemImage: icon).font(.footnote.weight(.medium))
+            Spacer(minLength: 3)
+            Text("\(count)").font(.headline.monospacedDigit())
+        }
+        .foregroundStyle(Color.ninebotAccent).padding(12)
+        .background(Color.ninebotAccent.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .accessibilityElement(children: .ignore).accessibilityLabel("\(kind.rawValue.uppercased()) 固件 \(count) 个")
+    }
+
+    private func firmwareMenu(_ kind: FirmwareKind, items: [ReleaseFirmware]) -> some View {
+        Menu {
+            ForEach(items) { asset in
+                Button { loadReleaseFirmware(asset.fileName) } label: {
+                    Text(asset.displayName)
+                    Text(ByteCountFormatter.string(fromByteCount: Int64(asset.size), countStyle: .file))
+                }
+            }
+        } label: {
+            HStack {
+                Label("下载 / 加载 \(kind.rawValue.uppercased()) 固件", systemImage: "arrow.down.circle")
+                Spacer()
+                Image(systemName: "chevron.up.chevron.down").font(.caption)
+            }.font(.subheadline.weight(.semibold)).padding(.horizontal, 12).frame(minHeight: 46)
+                .background(Color.ninebotAccent.opacity(0.09), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }.tint(Color.ninebotAccent).disabled(firmwareDownloadTask != nil || ble.isBusy)
     }
 
     private var firmwareActivity: some View {
@@ -331,25 +380,31 @@ struct DashboardView: View {
     private var firmwareDownloadCard: some View {
         Panel {
             cardTitle("固件下载", subtitle: "自动读取 GitHub 固件清单，校验后本机缓存", icon: "arrow.down.circle")
-            Picker("下载源", selection: $firmwareDownloadRoute) {
-                ForEach(FirmwareDownloadRoute.allCases) { route in
-                    Text(route.title).tag(route.rawValue)
-                }
-            }.pickerStyle(.menu).tint(Color.ninebotAccent).disabled(firmwareDownloadTask != nil || firmwareCatalog.isRefreshing)
+            LabeledContent("下载线路") {
+                Picker("下载源", selection: $firmwareDownloadRoute) {
+                    ForEach(FirmwareDownloadRoute.allCases) { route in
+                        Text(route.title).tag(route.rawValue)
+                    }
+                }.pickerStyle(.menu).labelsHidden().tint(Color.ninebotAccent).frame(minHeight: 44)
+                    .disabled(firmwareDownloadTask != nil || firmwareCatalog.isRefreshing)
+            }
             Text("连接失败时自动切换 GitHub 与代理线路。")
                 .font(.caption).foregroundStyle(.secondary)
-            HStack {
-                Button { Task { await firmwareCatalog.refresh(preferredRoute: FirmwareDownloadRoute(rawValue: firmwareDownloadRoute) ?? .default) } } label: {
-                    Label("刷新固件列表", systemImage: "arrow.clockwise")
-                }.buttonStyle(SecondaryButton()).disabled(firmwareCatalog.isRefreshing || firmwareDownloadTask != nil)
-                Text(firmwareCatalog.status).font(.caption2).foregroundStyle(.primary.opacity(0.55)).lineLimit(2)
+            HStack(spacing: 8) {
+                if firmwareCatalog.isRefreshing { ProgressView().controlSize(.small) }
+                Text(firmwareCatalog.status).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             HStack {
+                Button { Task { await firmwareCatalog.refresh(preferredRoute: FirmwareDownloadRoute(rawValue: firmwareDownloadRoute) ?? .default) } } label: {
+                    Label("刷新列表", systemImage: "arrow.clockwise")
+                }.buttonStyle(SecondaryButton()).disabled(firmwareCatalog.isRefreshing || firmwareDownloadTask != nil)
                 Button { showingFirmwareCache = true } label: {
                     Label("管理缓存", systemImage: "internaldrive")
                 }.buttonStyle(SecondaryButton()).disabled(firmwareDownloadTask != nil || ble.isBusy)
-                Link("查看仓库固件目录", destination: FirmwareAssetCatalog.repositoryPageURL)
-                    .font(.caption.weight(.semibold))
+                Spacer(minLength: 0)
+                Link(destination: FirmwareAssetCatalog.repositoryPageURL) {
+                    Image(systemName: "arrow.up.right.square").frame(width: 44, height: 44)
+                }.accessibilityLabel("查看仓库固件目录")
             }
         }
     }
@@ -435,11 +490,7 @@ struct DashboardView: View {
                     .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
             }
             if let selectedProfile, !firmwareCatalog.manifest.items(for: selectedProfile, kind: .tft).isEmpty {
-                Menu {
-                    ForEach(firmwareCatalog.manifest.items(for: selectedProfile, kind: .tft)) { asset in
-                        Button(asset.displayName) { loadReleaseFirmware(asset.fileName) }
-                    }
-                } label: { Label("下载 / 加载 TFT 固件", systemImage: "arrow.down.circle") }.tint(Color.ninebotAccent).disabled(firmwareDownloadTask != nil || ble.isBusy)
+                firmwareMenu(.tft, items: firmwareCatalog.manifest.items(for: selectedProfile, kind: .tft))
             }
             HStack(spacing: 10) {
                 Button { ble.extractTFTFirmware() } label: { Label("提取仪表固件", systemImage: "square.and.arrow.down") }.buttonStyle(SecondaryButton())
@@ -461,12 +512,11 @@ struct DashboardView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(firmwareName).font(.subheadline.weight(.medium)).foregroundStyle(.primary)
                     if let data = firmwareData {
-                        Text("\(data.count.formatted()) bytes · SHA-256 \(String(SHA256.hash(data: data).hexString.prefix(16)))…")
-                            .font(.caption2.monospaced()).foregroundStyle(.primary.opacity(0.5))
+                        FirmwareFingerprint(data: data)
                     }
                 }
                 Spacer()
-                if firmwareData != nil { Button { exportCurrent() } label: { Image(systemName: "square.and.arrow.up") }.buttonStyle(SecondaryButton()) }
+                if firmwareData != nil { Button { exportCurrent() } label: { Image(systemName: "square.and.arrow.up") }.buttonStyle(SecondaryButton()).accessibilityLabel("导出 TFT 固件") }
             }
             Button { showingTFTEmulator = true } label: {
                 Label("QEMU 模拟启动", systemImage: "play.rectangle")
@@ -514,11 +564,7 @@ struct DashboardView: View {
             Text("固件型号：\(selectedProfile?.rawValue ?? "未选择车型")")
                 .font(.caption).foregroundStyle(.primary.opacity(0.62))
             if let selectedProfile, !firmwareCatalog.manifest.items(for: selectedProfile, kind: .dis).isEmpty {
-                Menu {
-                    ForEach(firmwareCatalog.manifest.items(for: selectedProfile, kind: .dis)) { asset in
-                        Button(asset.displayName) { loadReleaseFirmware(asset.fileName) }
-                    }
-                } label: { Label("下载 / 加载 DIS 固件", systemImage: "arrow.down.circle").font(.caption.weight(.semibold)).foregroundStyle(Color.ninebotAccent) }.disabled(firmwareDownloadTask != nil || ble.isBusy)
+                firmwareMenu(.dis, items: firmwareCatalog.manifest.items(for: selectedProfile, kind: .dis))
             } else { Text("先选择并核实车型配置，再加载推荐固件。").font(.caption).foregroundStyle(.orange) }
             HStack {
                 Text(disFirmwareName).font(.caption).foregroundStyle(.primary.opacity(0.7)).lineLimit(1)
@@ -675,14 +721,19 @@ struct DashboardView: View {
 
     private var footer: some View {
         Text("九号相关名称、协议及固件属于各自权利人。刷写前确认目标板和固件匹配。")
-            .font(.caption2).foregroundStyle(.primary.opacity(0.35)).multilineTextAlignment(.center).padding(.horizontal, 16)
+            .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.horizontal, 16)
     }
 
     private func cardTitle(_ title: String, subtitle: String, icon: String) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: icon).font(.system(size: 19, weight: .semibold)).foregroundStyle(Color.ninebotAccent).frame(width: 42, height: 42).background(Color.ninebotAccent.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
-            VStack(alignment: .leading, spacing: 4) { Text(title).font(.headline).foregroundStyle(.primary); Text(subtitle).font(.caption).foregroundStyle(.primary.opacity(0.5)) }
-            Spacer()
+            Image(systemName: icon).font(.title3.weight(.medium)).foregroundStyle(Color.ninebotAccent)
+                .frame(width: 42, height: 42).background(Color.ninebotAccent.opacity(0.1), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.headline).accessibilityAddTraits(.isHeader)
+                Text(subtitle).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
         }
     }
 
@@ -784,7 +835,26 @@ struct DashboardView: View {
     }
 }
 
-// Only this view observes byte updates. The dashboard also contains BLE readouts and the simulator.
+private struct FirmwareFingerprint: View {
+    let data: Data
+    @State private var digest = ""
+
+    var body: some View {
+        Text("\(data.count.formatted()) bytes · SHA-256 \(digest)…")
+            .font(.caption.monospaced()).foregroundStyle(.secondary)
+            .task(id: data) {
+                digest = ""
+                let hash = await Self.fingerprint(data)
+                if !Task.isCancelled { digest = hash }
+            }
+    }
+
+    nonisolated private static func fingerprint(_ data: Data) async -> String {
+        String(SHA256.hash(data: data).hexString.prefix(16))
+    }
+}
+
+// Keep byte updates local to DownloadActivity instead of invalidating the dashboard.
 final class DownloadMeter: ObservableObject {
     @Published var progress: DownloadProgress?
 }
@@ -795,6 +865,7 @@ struct DownloadActivity: View {
     let preparing: String
     let cancel: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     private func size(_ bytes: Int) -> String {
         ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
@@ -808,33 +879,43 @@ struct DownloadActivity: View {
         return "\(progress.route.title) · \(size(progress.received))\(total)"
     }
 
+    private var readout: some View {
+        Text(detail).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder private var percentage: some View {
+        if let progress = meter.progress, let fraction = progress.fraction, !progress.verifying {
+            Text("\(Int(fraction * 100))%")
+                .font(.headline.monospacedDigit()).foregroundStyle(Color.ninebotAccent)
+                .fixedSize().accessibilityHidden(true)
+        } else {
+            ProgressView().controlSize(.small).accessibilityHidden(true)
+        }
+    }
+
     var body: some View {
-        let progress = meter.progress
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title).font(.subheadline.weight(.semibold)).lineLimit(2)
-                    Text(detail).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    if !typeSize.isAccessibilitySize { readout }
                 }
                 Spacer(minLength: 0)
-                if let fraction = progress?.fraction, progress?.verifying == false {
-                    Text("\(Int(fraction * 100))%")
-                        .font(.headline.monospacedDigit()).foregroundStyle(Color.ninebotAccent)
-                        .fixedSize().accessibilityHidden(true)
-                } else {
-                    ProgressView().controlSize(.small).accessibilityHidden(true)
-                }
+                if !typeSize.isAccessibilitySize { percentage }
                 Button(action: cancel) {
                     Image(systemName: "xmark.circle.fill").font(.title2).symbolRenderingMode(.hierarchical)
                         .frame(width: 44, height: 44).contentShape(Rectangle())
                 }.buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("取消\(title)")
             }
-            if let fraction = progress?.fraction {
+            if typeSize.isAccessibilitySize {
+                HStack { readout; Spacer(minLength: 0); percentage }
+            }
+            if let progress = meter.progress, let fraction = progress.fraction {
                 ProgressView(value: fraction).tint(Color.ninebotAccent)
                     .accessibilityLabel("下载进度")
                     .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: fraction)
-                    .id(progress?.route)
+                    .id(progress.route)
             }
         }
     }
@@ -894,7 +975,7 @@ private struct IPADownloadView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if task != nil {
-                DownloadActivity(meter: meter, title: "NinebotDebug.ipa", preparing: "获取发布页校验文件") {
+                DownloadActivity(meter: meter, title: FirmwareAssetCatalog.ipaURL.lastPathComponent, preparing: "获取发布页校验文件") {
                     task?.cancel()
                 }
             } else if document != nil {
@@ -1129,21 +1210,90 @@ private struct LightingZoneEditor: View {
     }
 }
 
+struct DashboardHeader: View {
+    let title: String
+    let symbol: String
+    let status: String
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        HStack(spacing: 16) {
+            VStack(alignment: .leading, spacing: 7) {
+                Text(title).font(.system(.largeTitle, design: .rounded, weight: .bold))
+                    .accessibilityAddTraits(.isHeader)
+                Text(status).font(.subheadline.weight(.medium).monospacedDigit())
+                    .foregroundStyle(Color.ninebotAccent).id(status).transition(.opacity)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: status)
+            }
+            Spacer(minLength: 0)
+            if !typeSize.isAccessibilitySize {
+                ZStack {
+                    Circle().trim(from: 0, to: 0.75)
+                        .stroke(style: StrokeStyle(lineWidth: 5, lineCap: .butt, dash: [2, 5]))
+                        .rotationEffect(.degrees(135)).opacity(0.5)
+                    Image(systemName: symbol).font(.title2.weight(.semibold))
+                }.frame(width: 56, height: 56).foregroundStyle(Color.ninebotAccent).accessibilityHidden(true)
+            }
+        }.padding(.horizontal, 4).padding(.vertical, 6)
+    }
+}
+
 struct Panel<Content: View>: View {
     @ViewBuilder var content: Content
     init(@ViewBuilder content: () -> Content) { self.content = content() }
-    var body: some View { VStack(alignment: .leading, spacing: 13) { content }.padding(16).frame(maxWidth: .infinity, alignment: .leading).background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 20)).overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.primary.opacity(0.055), lineWidth: 1)) }
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        VStack(alignment: .leading, spacing: 13) { content }
+            .padding(16).frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(uiColor: .secondarySystemGroupedBackground), in: shape)
+            .overlay(shape.strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.5).allowsHitTesting(false))
+    }
+}
+
+struct PressFeedback: ViewModifier {
+    let pressed: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isEnabled) private var enabled
+
+    func body(content: Content) -> some View {
+        content.scaleEffect(pressed && !reduceMotion ? 0.975 : 1)
+            .opacity(enabled ? (pressed ? 0.74 : 1) : 0.48)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: pressed)
+    }
+}
+
+private struct DeviceButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.modifier(PressFeedback(pressed: configuration.isPressed))
+    }
 }
 
 struct PrimaryButton: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View { configuration.label.font(.caption.weight(.semibold)).foregroundStyle(Color.black.opacity(0.9)).padding(.horizontal, 13).padding(.vertical, 11).frame(maxWidth: .infinity).background(Color.cyan.opacity(configuration.isPressed ? 0.7 : 0.95), in: RoundedRectangle(cornerRadius: 12)).scaleEffect(configuration.isPressed ? 0.98 : 1) }
+    @Environment(\.colorScheme) private var colorScheme
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.font(.subheadline.weight(.semibold))
+            .foregroundStyle(colorScheme == .dark ? Color.black : .white)
+            .padding(.horizontal, 12).padding(.vertical, 10).frame(maxWidth: .infinity, minHeight: 46)
+            .background(Color.ninebotAccent, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+            .contentShape(Rectangle()).modifier(PressFeedback(pressed: configuration.isPressed))
+    }
 }
 struct SecondaryButton: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View { configuration.label.font(.caption.weight(.medium)).foregroundStyle(.primary.opacity(0.9)).padding(.horizontal, 12).padding(.vertical, 10).background(Color.primary.opacity(configuration.isPressed ? 0.12 : 0.065), in: RoundedRectangle(cornerRadius: 11)).contentShape(RoundedRectangle(cornerRadius: 11)) }
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.font(.footnote.weight(.semibold)).foregroundStyle(.primary)
+            .padding(.horizontal, 10).padding(.vertical, 8).frame(minWidth: 44, minHeight: 44)
+            .background(Color.primary.opacity(0.064), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .contentShape(Rectangle()).modifier(PressFeedback(pressed: configuration.isPressed))
+    }
 }
 
-private extension Color {
-    static var ninebotAccent: Color { Color(uiColor: .systemTeal) }
+extension Color {
+    static let ninebotAccent = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 0.32, green: 0.87, blue: 0.82, alpha: 1)
+            : UIColor(red: 0.01, green: 0.38, blue: 0.39, alpha: 1)
+    })
 }
 
 private struct RGBPreset: Identifiable {

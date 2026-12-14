@@ -45,7 +45,22 @@ jobs:
           xcodebuild -project NinebotDebug.xcodeproj -scheme NinebotDebug \
             -destination "platform=iOS Simulator,id=$device" -configuration Debug \
             -derivedDataPath "$RUNNER_TEMP/NinebotDerivedData" -enableCodeCoverage NO \
+            -resultBundlePath "$RUNNER_TEMP/NinebotTests.xcresult" \
             -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO test-without-building
+      - name: Export dashboard layout screenshots
+        if: always() && !cancelled()
+        run: |
+          results="$RUNNER_TEMP/NinebotTests.xcresult"
+          [[ -d "$results" ]] || exit 0
+          xcrun xcresulttool export attachments --path "$results" --output-path "$RUNNER_TEMP/DashboardUI" \
+            --test-id 'DashboardPresentationTests/testDownloadLayouts()'
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: DashboardUI
+          path: ${{ runner.temp }}/DashboardUI/
+          retention-days: 7
+          if-no-files-found: warn
       - name: Package simulator and corresponding sources
         run: |
           APP="$RUNNER_TEMP/NinebotDerivedData/Build/Products/Debug-iphonesimulator/NinebotDebug.app"
