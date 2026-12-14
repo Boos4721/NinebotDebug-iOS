@@ -19,14 +19,25 @@ jobs:
         run: python3 -m unittest discover -s Tests -p 'test_*.py' -v
   build:
     runs-on: macos-15-intel
-    timeout-minutes: 45
+    timeout-minutes: 75
+    env:
+      SIMULATOR: platform=iOS Simulator,name=iPhone 17,OS=latest
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-tft
-      - name: Build iOS simulator app
-        run: xcodebuild -project NinebotDebug.xcodeproj -scheme NinebotDebug -sdk iphonesimulator -configuration Debug -derivedDataPath "$RUNNER_TEMP/NinebotDerivedData" CODE_SIGNING_ALLOWED=NO build
+      # Build both QEMU backends once for the simulator that runs the tests.
+      - name: Build iOS simulator app and tests
+        run: |
+          xcodebuild -project NinebotDebug.xcodeproj -scheme NinebotDebug \
+            -destination "$SIMULATOR" -configuration Debug \
+            -derivedDataPath "$RUNNER_TEMP/NinebotDerivedData" -enableCodeCoverage NO \
+            ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO build-for-testing
       - name: Run unit tests on iOS simulator
-        run: xcodebuild -project NinebotDebug.xcodeproj -scheme NinebotDebug -destination 'platform=iOS Simulator,name=iPhone 17,OS=latest' -derivedDataPath "$RUNNER_TEMP/NinebotDerivedData" -parallel-testing-enabled NO -enableCodeCoverage NO CODE_SIGNING_ALLOWED=NO test
+        run: |
+          xcodebuild -project NinebotDebug.xcodeproj -scheme NinebotDebug \
+            -destination "$SIMULATOR" -configuration Debug \
+            -derivedDataPath "$RUNNER_TEMP/NinebotDerivedData" -enableCodeCoverage NO \
+            -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO test-without-building
       - name: Package simulator and corresponding sources
         run: |
           APP="$RUNNER_TEMP/NinebotDerivedData/Build/Products/Debug-iphonesimulator/NinebotDebug.app"

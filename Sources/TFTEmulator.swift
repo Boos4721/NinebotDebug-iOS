@@ -174,22 +174,26 @@ final class TFTEmulator: ObservableObject {
         let bitmap = CGBitmapInfo.byteOrder32Little.union(CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue))
         var last: UInt64 = 0
         var idle = 0
-        let timeout = ContinuousClock.now.advanced(by: .seconds(120))
+        // The guest cannot make progress while the host is asleep.
+        let timeout = SuspendingClock.now.advanced(by: .seconds(120))
         while !Task.isCancelled {
             try await Task.sleep(for: .milliseconds(idle < 12 ? 20 : 50))
             try Task.checkCancellation()
             if backend.state() == TFT_VM_FAILED {
                 throw NinebotError.firmware("模拟器意外停止，请重新启动。")
             }
-            if last == 0 && ContinuousClock.now >= timeout {
-                throw NinebotError.firmware("两分钟内未收到画面。请关闭开机动画重试，或换用原厂 2.5.15 固件。")
-            }
             var width: Int32 = 0, height: Int32 = 0
             let next = pixels.withUnsafeMutableBytes { bytes in
                 backend.frame(last, bytes.bindMemory(to: UInt8.self).baseAddress,
                               bytes.count, &width, &height)
             }
-            guard next != 0 else { idle += 1; continue }
+            guard next != 0 else {
+                if last == 0 && SuspendingClock.now >= timeout {
+                    throw NinebotError.firmware("两分钟内未收到画面。请关闭开机动画重试，或换用原厂 2.5.15 固件。")
+                }
+                idle += 1
+                continue
+            }
             idle = 0
             let w = Int(width), h = Int(height)
             guard w == TFT_LCD_WIDTH, h == TFT_LCD_HEIGHT,
