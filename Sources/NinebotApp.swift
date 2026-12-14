@@ -70,7 +70,10 @@ struct DashboardView: View {
     @AppStorage("ninebot.theme.preference") private var themePreference = "system"
     @AppStorage("ninebot.firmware.download-route") private var firmwareDownloadRoute = FirmwareDownloadRoute.default.rawValue
     @State private var firmwareDownloadTask: Task<Void, Never>?
-    @State private var firmwareDownloadStatus: String?
+    @State private var firmwareMeter = DownloadMeter()
+    @State private var firmwareTransferName: String?
+    @State private var firmwareNotice: TransferNotice?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showingFirmwareCache = false
     @State private var powerPeakThreshold = 50
     @State private var powerPeakEnabled = false
@@ -132,6 +135,7 @@ struct DashboardView: View {
                 ScrollView {
                     VStack(spacing: 18) { header; modelProfileCard; firmwareDownloadCard; tftCard; disCard; footer }.padding(16)
                 }
+                .safeAreaInset(edge: .bottom, spacing: 0) { firmwareActivity }
                 .tabItem { Label("固件", systemImage: "cpu") }
 
                 ScrollView {
@@ -183,6 +187,7 @@ struct DashboardView: View {
             }
             .onChange(of: selectedProfile) { _ in
                 firmwareDownloadTask?.cancel()
+                firmwareNotice = nil
             }
             .onChange(of: ble.powerPeakSample) { sample in
                 guard let settings = sample?.settings else { return }
@@ -218,8 +223,8 @@ struct DashboardView: View {
                     throw NinebotError.firmware("请先核对车型，并等待当前操作结束")
                 }
                 loadFirmware(data, fileName: entry.fileName, kind: kind, asset: entry.asset)
-                firmwareDownloadStatus = "已加载 \(entry.fileName) · 本地缓存 · SHA-256 OK"
-                ble.status = firmwareDownloadStatus ?? "固件已加载"
+                ble.status = "已加载 \(entry.fileName) · 本地缓存 · SHA-256 校验通过"
+                firmwareNotice = .success(ble.status)
             }
         }
         .sheet(isPresented: $isImporting) {
@@ -305,6 +310,24 @@ struct DashboardView: View {
         }
     }
 
+    private var firmwareActivity: some View {
+        VStack(spacing: 0) {
+            if firmwareDownloadTask != nil {
+                DownloadActivity(meter: firmwareMeter, title: firmwareTransferName ?? "导入 BIN",
+                                 preparing: firmwareTransferName == nil ? "正在读取本地文件" : "检查本地缓存") {
+                    firmwareDownloadTask?.cancel()
+                }
+                .padding(.horizontal, 18).padding(.vertical, 12)
+            } else if let firmwareNotice {
+                TransferNoticeView(notice: firmwareNotice) { self.firmwareNotice = nil }
+                    .padding(.horizontal, 18).padding(.vertical, 8)
+            }
+        }
+        .background(.regularMaterial)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: firmwareDownloadTask != nil)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: firmwareNotice)
+    }
+
     private var firmwareDownloadCard: some View {
         Panel {
             cardTitle("固件下载", subtitle: "自动读取 GitHub 固件清单，校验后本机缓存", icon: "arrow.down.circle")
@@ -312,24 +335,14 @@ struct DashboardView: View {
                 ForEach(FirmwareDownloadRoute.allCases) { route in
                     Text(route.title).tag(route.rawValue)
                 }
-            }.pickerStyle(.menu).tint(Color.ninebotAccent)
-            Text("默认使用 gh-proxy.com；清单和固件都支持 GitHub 或代理线路，失败时自动切换。")
-                .font(.caption2).foregroundStyle(.primary.opacity(0.5))
+            }.pickerStyle(.menu).tint(Color.ninebotAccent).disabled(firmwareDownloadTask != nil || firmwareCatalog.isRefreshing)
+            Text("连接失败时自动切换 GitHub 与代理线路。")
+                .font(.caption).foregroundStyle(.secondary)
             HStack {
                 Button { Task { await firmwareCatalog.refresh(preferredRoute: FirmwareDownloadRoute(rawValue: firmwareDownloadRoute) ?? .default) } } label: {
                     Label("刷新固件列表", systemImage: "arrow.clockwise")
                 }.buttonStyle(SecondaryButton()).disabled(firmwareCatalog.isRefreshing || firmwareDownloadTask != nil)
                 Text(firmwareCatalog.status).font(.caption2).foregroundStyle(.primary.opacity(0.55)).lineLimit(2)
-            }
-            if let firmwareDownloadStatus {
-                HStack(alignment: .center, spacing: 8) {
-                    if firmwareDownloadTask != nil { ProgressView().controlSize(.small) }
-                    Text(firmwareDownloadStatus).font(.caption).foregroundStyle(.primary.opacity(0.7)).fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 0)
-                    if firmwareDownloadTask != nil {
-                        Button("取消") { firmwareDownloadTask?.cancel() }.font(.caption)
-                    }
-                }
             }
             HStack {
                 Button { showingFirmwareCache = true } label: {
@@ -606,7 +619,6 @@ struct DashboardView: View {
 
     private var remoteSettingsCard: some View {
         let update = remote.state.update
-        let ipa = remote.state.ipaURL
         return Panel {
             cardTitle("应用更新", subtitle: "NinebotDebug · 当前版本 \(RemoteUpdateInfo.currentVersion)", icon: "arrow.down.circle")
             Button { Task { await remote.refresh() } } label: {
@@ -624,11 +636,7 @@ struct DashboardView: View {
             if let update, update.updateAvailable, !update.releaseNotes.isEmpty {
                 Text(update.releaseNotes).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
-            HStack {
-                Link(destination: ipa) { Label("下载 IPA", systemImage: "arrow.down.circle") }
-                Link("备用下载", destination: FirmwareDownloadRoute.ghProxyCom.url(for: ipa))
-                Link("发布说明", destination: FirmwareAssetCatalog.releasePageURL)
-            }.buttonStyle(SecondaryButton())
+            IPADownloadView(state: remote.state)
             Text("IPA 未签名，下载后需自行签名安装。备用线路由 gh-proxy.com 提供。")
                 .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
@@ -684,7 +692,9 @@ struct DashboardView: View {
             return
         }
         let kind: FirmwareKind = importingTFT ? .tft : .dis
-        firmwareDownloadStatus = "正在导入固件…"
+        firmwareNotice = nil
+        firmwareTransferName = nil
+        firmwareMeter.progress = nil
         firmwareDownloadTask = Task { @MainActor in
             defer { firmwareDownloadTask = nil }
             do {
@@ -692,13 +702,13 @@ struct DashboardView: View {
                 let imported = try await FirmwareReleaseDownloader.shared.importBIN(from: url, kind: kind)
                 try Task.checkCancellation()
                 loadFirmware(imported.data, fileName: url.lastPathComponent, kind: kind)
-                firmwareDownloadStatus = "已导入 \(url.lastPathComponent) · \(imported.source)"
+                firmwareNotice = .success("已导入 \(url.lastPathComponent) · \(imported.source)")
             } catch is CancellationError {
-                firmwareDownloadStatus = "导入已取消"
+                firmwareNotice = .cancelled("导入已取消")
             } catch {
-                firmwareDownloadStatus = "导入失败：\(error.localizedDescription)"
+                firmwareNotice = .failure("导入失败：\(error.localizedDescription)")
             }
-            if let firmwareDownloadStatus { ble.status = firmwareDownloadStatus }
+            if let firmwareNotice { ble.status = firmwareNotice.message }
         }
     }
 
@@ -745,22 +755,24 @@ struct DashboardView: View {
         }
         let route = FirmwareDownloadRoute(rawValue: firmwareDownloadRoute) ?? .default
         let profile = selectedProfile
-        firmwareDownloadStatus = "正在检查 \(asset.displayName) 的本地缓存…"
+        firmwareNotice = nil
+        firmwareTransferName = asset.displayName
+        firmwareMeter.progress = nil
         firmwareDownloadTask = Task { @MainActor in
             defer { firmwareDownloadTask = nil }
             do {
-                let result = try await FirmwareReleaseDownloader.shared.download(asset, preferredRoute: route) { status in
-                    firmwareDownloadStatus = status
+                let result = try await FirmwareReleaseDownloader.shared.download(asset, preferredRoute: route) { progress in
+                    firmwareMeter.progress = progress
                 }
                 try Task.checkCancellation()
                 guard selectedProfile == profile else { return }
                 loadFirmware(result.data, fileName: filename, kind: asset.kind, asset: asset)
-                firmwareDownloadStatus = "已加载 \(asset.displayName) · \(result.source) · SHA-256 OK"
-                ble.status = firmwareDownloadStatus ?? "固件已校验并加载"
+                ble.status = "已加载 \(asset.displayName) · \(result.source) · SHA-256 校验通过"
+                firmwareNotice = .success(ble.status)
             } catch is CancellationError {
-                firmwareDownloadStatus = "下载已取消"
+                firmwareNotice = .cancelled("下载已取消")
             } catch {
-                firmwareDownloadStatus = error.localizedDescription
+                firmwareNotice = .failure(error.localizedDescription)
                 ble.status = error.localizedDescription
             }
         }
@@ -769,6 +781,172 @@ struct DashboardView: View {
     private func exportCurrent() {
         guard let firmwareData else { return }
         exportDocument = FirmwareDocument(data: firmwareData); exportName = firmwareName; showExport = true
+    }
+}
+
+// Only this view observes byte updates. The dashboard also contains BLE readouts and the simulator.
+final class DownloadMeter: ObservableObject {
+    @Published var progress: DownloadProgress?
+}
+
+struct DownloadActivity: View {
+    @ObservedObject var meter: DownloadMeter
+    let title: String
+    let preparing: String
+    let cancel: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private func size(_ bytes: Int) -> String {
+        ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
+    }
+
+    private var detail: String {
+        guard let progress = meter.progress else { return preparing }
+        if progress.verifying { return "正在校验 SHA-256" }
+        if progress.received == 0 { return "正在连接 \(progress.route.title)" }
+        let total = progress.total.map { " / \(size($0))" } ?? ""
+        return "\(progress.route.title) · \(size(progress.received))\(total)"
+    }
+
+    var body: some View {
+        let progress = meter.progress
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title).font(.subheadline.weight(.semibold)).lineLimit(2)
+                    Text(detail).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+                if let fraction = progress?.fraction, progress?.verifying == false {
+                    Text("\(Int(fraction * 100))%")
+                        .font(.headline.monospacedDigit()).foregroundStyle(Color.ninebotAccent)
+                        .fixedSize().accessibilityHidden(true)
+                } else {
+                    ProgressView().controlSize(.small).accessibilityHidden(true)
+                }
+                Button(action: cancel) {
+                    Image(systemName: "xmark.circle.fill").font(.title2).symbolRenderingMode(.hierarchical)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }.buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("取消\(title)")
+            }
+            if let fraction = progress?.fraction {
+                ProgressView(value: fraction).tint(Color.ninebotAccent)
+                    .accessibilityLabel("下载进度")
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: fraction)
+                    .id(progress?.route)
+            }
+        }
+    }
+}
+
+private enum TransferNotice: Equatable {
+    case success(String), cancelled(String), failure(String)
+
+    var message: String {
+        switch self {
+        case .success(let text), .cancelled(let text), .failure(let text): return text
+        }
+    }
+
+    var icon: Image {
+        switch self {
+        case .success: return Image(systemName: "checkmark.circle.fill")
+        case .cancelled: return Image(systemName: "minus.circle")
+        case .failure: return Image(systemName: "exclamationmark.triangle.fill")
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .success: return .green
+        case .cancelled: return .secondary
+        case .failure: return .orange
+        }
+    }
+}
+
+private struct TransferNoticeView: View {
+    let notice: TransferNotice
+    let dismiss: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            notice.icon.foregroundStyle(notice.color).accessibilityHidden(true)
+            Text(notice.message).font(.footnote).frame(maxWidth: .infinity, alignment: .leading)
+            Button(action: dismiss) {
+                Image(systemName: "xmark").font(.callout.weight(.medium))
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
+            }.buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("关闭提示")
+        }
+    }
+}
+
+private struct IPADownloadView: View {
+    let state: RemoteConfigurationService.State
+    @State private var meter = DownloadMeter()
+    @State private var task: Task<Void, Never>?
+    @State private var notice: TransferNotice?
+    @State private var document: FirmwareDocument?
+    @State private var exporting = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if task != nil {
+                DownloadActivity(meter: meter, title: "NinebotDebug.ipa", preparing: "获取发布页校验文件") {
+                    task?.cancel()
+                }
+            } else if document != nil {
+                Button { exporting = true } label: {
+                    Label("保存 IPA 到文件", systemImage: "square.and.arrow.down")
+                }.buttonStyle(PrimaryButton())
+                Button("丢弃已下载的副本") { document = nil; notice = nil }.font(.footnote).frame(minHeight: 44)
+            } else {
+                Button(action: download) {
+                    Label("下载 IPA", systemImage: "arrow.down.circle")
+                }.buttonStyle(PrimaryButton()).disabled(state == .checking)
+            }
+            if let notice { TransferNoticeView(notice: notice) { self.notice = nil } }
+            HStack {
+                Menu {
+                    Link("GitHub", destination: state.ipaURL)
+                    Link("备用下载 · gh-proxy.com", destination: FirmwareDownloadRoute.ghProxyCom.url(for: state.ipaURL))
+                } label: { Label("浏览器下载", systemImage: "safari") }
+                Spacer()
+                Link("发布说明", destination: FirmwareAssetCatalog.releasePageURL)
+            }.font(.subheadline.weight(.medium)).frame(minHeight: 44)
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: task != nil)
+        .fileExporter(isPresented: $exporting, document: document, contentType: .data,
+                      defaultFilename: FirmwareAssetCatalog.ipaURL.lastPathComponent) { result in
+            switch result {
+            case .success:
+                document = nil
+                notice = .success("IPA 已保存到文件 App")
+            case .failure(let error):
+                notice = .failure("保存失败，\(error.localizedDescription)")
+            }
+        }
+    }
+
+    private func download() {
+        guard task == nil else { return }
+        meter.progress = nil
+        notice = nil
+        task = Task { @MainActor in
+            defer { task = nil }
+            do {
+                let data = try await AssetDownload.ipa(for: state) { meter.progress = $0 }
+                try Task.checkCancellation()
+                document = FirmwareDocument(data: data)
+                notice = .success("SHA-256 校验通过，可以保存 IPA")
+            } catch is CancellationError {
+                notice = .cancelled("下载已取消")
+            } catch {
+                notice = .failure("下载失败，\(error.localizedDescription)")
+            }
+        }
     }
 }
 

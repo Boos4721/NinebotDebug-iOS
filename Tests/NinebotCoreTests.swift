@@ -597,6 +597,25 @@ final class NinebotCoreTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testDownloadProgressUsesManifestSizeResetsOnFallbackAndSkipsCacheHits() async throws {
+        try await withFirmwareDownloader { firmware, downloader, _ in
+            let invalid = Data(repeating: 0, count: firmware.size)
+            FirmwareDownloadURLProtocol.respond(with: [.success((200, invalid)), .success((200, self.downloadPayload))])
+            var events: [DownloadProgress] = []
+            let result = try await downloader.download(firmware, preferredRoute: .github) { events.append($0) }
+            XCTAssertEqual(result.data, self.downloadPayload)
+            XCTAssertEqual(events.filter { $0.received == 0 }.map(\.route), [.github, .ghProxyCom])
+            XCTAssertEqual(events.filter(\.verifying).map(\.route), [.github, .ghProxyCom])
+            XCTAssertTrue(events.allSatisfy { $0.total == firmware.size })
+            XCTAssertEqual(events.last?.fraction, 1)
+            XCTAssertEqual(events.last?.verifying, true)
+            events.removeAll()
+            _ = try await downloader.download(firmware, preferredRoute: .github) { events.append($0) }
+            XCTAssertTrue(events.isEmpty)
+        }
+    }
+
     func testFirmwareDownloaderReplacesCorruptCache() async throws {
         try await withFirmwareDownloader { firmware, downloader, directory in
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -901,6 +920,74 @@ final class AppUpdateTests: XCTestCase {
             ])
             await service.refresh()
             XCTAssertEqual(service.state, .failed)
+        }
+    }
+}
+
+@MainActor
+final class AssetDownloadTests: XCTestCase {
+    private let bytes = Data("release firmware".utf8)
+    private let digest = "525b592022adbd420f11ea18051decba4165fec521fc95e029859fb180229551"
+    private var session: URLSession {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [FirmwareDownloadURLProtocol.self]
+        let session = URLSession(configuration: configuration)
+        addTeardownBlock { session.invalidateAndCancel() }
+        return session
+    }
+
+    func testProgressAndUnknownLength() async throws {
+        XCTAssertEqual(DownloadProgress(route: .github, received: 5, total: 10).fraction, 0.5)
+        XCTAssertEqual(DownloadProgress(route: .github, received: 11, total: 10).fraction, 1)
+        XCTAssertNil(DownloadProgress(route: .github, received: 5, total: 0).fraction)
+        FirmwareDownloadURLProtocol.respond(with: [.success((200, bytes))])
+        var events: [DownloadProgress] = []
+        let result = try await AssetDownload.fetch(FirmwareAssetCatalog.ipaURL, session: session,
+                                                    route: .github, limit: bytes.count) { events.append($0) }
+        XCTAssertEqual(result, bytes)
+        XCTAssertNil(events.first?.fraction)
+        XCTAssertTrue(events.contains { $0.received > 0 && $0.total == nil })
+        XCTAssertEqual(events.last?.verifying, true)
+    }
+
+    func testOversizedResponseAndCancellationNeverReachVerification() async throws {
+        for cancel in [false, true] {
+            FirmwareDownloadURLProtocol.respond(with: [.success((200, bytes))])
+            var events: [DownloadProgress] = []
+            let task = Task {
+                try await AssetDownload.fetch(FirmwareAssetCatalog.ipaURL, session: session, route: .github,
+                                              limit: cancel ? bytes.count : 1) { event in
+                    events.append(event)
+                    if cancel, event.received > 0 { withUnsafeCurrentTask { $0?.cancel() } }
+                }
+            }
+            do {
+                _ = try await task.value
+                XCTFail("下载应提前终止")
+            } catch {
+                XCTAssertEqual(error is CancellationError, cancel)
+            }
+            XCTAssertFalse(events.contains(where: \.verifying))
+        }
+    }
+
+    func testIPAVerifiesReleaseChecksumBeforeExport() async throws {
+        let checksum = Data("\(digest)  NinebotDebug-iOS-unsigned.ipa\n".utf8)
+        FirmwareDownloadURLProtocol.respond(with: [.success((200, checksum)), .success((200, bytes))])
+        var events: [DownloadProgress] = []
+        let data = try await AssetDownload.ipa(for: .idle, session: session) { events.append($0) }
+        XCTAssertEqual(data, bytes)
+        XCTAssertEqual(events.last?.received, bytes.count)
+        XCTAssertEqual(events.filter(\.verifying).count, 1)
+        XCTAssertEqual(FirmwareDownloadURLProtocol.requestedHosts, ["github.com", "github.com"])
+        for bad in [checksum, Data("\(digest) other.ipa".utf8), Data("<html>".utf8)] {
+            FirmwareDownloadURLProtocol.respond(with: [.success((200, bad)), .success((200, Data([1])))])
+            do {
+                _ = try await AssetDownload.ipa(for: .idle, session: session)
+                XCTFail("校验失败的安装包不应导出")
+            } catch {
+                XCTAssertEqual(FirmwareDownloadURLProtocol.requestedHosts.count, bad == checksum ? 2 : 1)
+            }
         }
     }
 }

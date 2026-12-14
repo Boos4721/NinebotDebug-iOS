@@ -185,6 +185,111 @@ struct FirmwareDownloadResult {
     let source: String
 }
 
+struct DownloadProgress: Equatable {
+    let route: FirmwareDownloadRoute
+    let received: Int
+    let total: Int?
+    var verifying = false
+
+    var fraction: Double? {
+        guard let total, total > 0 else { return nil }
+        return min(1, max(0, Double(received) / Double(total)))
+    }
+}
+
+// Install a delegate on this task only. Keep the caller's session configuration and
+// consume chunks in order so a failed route cannot update the next route's UI.
+private final class DownloadChunks: NSObject, URLSessionDataDelegate {
+    let output: AsyncThrowingStream<Data, Error>.Continuation
+    let limit: Int
+
+    init(_ output: AsyncThrowingStream<Data, Error>.Continuation, limit: Int) {
+        self.output = output
+        self.limit = limit
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        guard dataTask.countOfBytesReceived <= limit else {
+            output.finish(throwing: NinebotError.firmware("下载文件超出预期大小"))
+            dataTask.cancel()
+            return
+        }
+        output.yield(data)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        output.finish(throwing: error)
+    }
+}
+
+enum AssetDownload {
+    typealias Report = @MainActor (DownloadProgress) -> Void
+
+    static func fetch(_ url: URL, session: URLSession, route: FirmwareDownloadRoute, limit: Int,
+                      expectedSize: Int? = nil, onProgress: Report = { _ in }) async throws -> Data {
+        try Task.checkCancellation()
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
+        request.setValue("application/octet-stream", forHTTPHeaderField: "Accept")
+        request.setValue("NinebotDebug-iOS", forHTTPHeaderField: "User-Agent")
+        let (chunks, output) = AsyncThrowingStream<Data, Error>.makeStream()
+        let task = session.dataTask(with: request)
+        task.delegate = DownloadChunks(output, limit: limit)
+        defer { task.cancel() }
+        await onProgress(DownloadProgress(route: route, received: 0, total: expectedSize))
+        try Task.checkCancellation()
+        task.resume()
+        var data = Data()
+        var nextUpdate = ContinuousClock.now
+        for try await chunk in chunks {
+            try Task.checkCancellation()
+            guard (task.response as? HTTPURLResponse)?.statusCode == 200 else { break }
+            guard chunk.count <= limit - data.count else { throw NinebotError.firmware("下载文件超出预期大小") }
+            data.append(chunk)
+            if ContinuousClock.now >= nextUpdate {
+                let length = task.response?.expectedContentLength ?? -1
+                let total = expectedSize ?? (length > 0 && length <= limit ? Int(length) : nil)
+                await onProgress(DownloadProgress(route: route, received: data.count, total: total))
+                nextUpdate = .now.advanced(by: .milliseconds(150))
+            }
+        }
+        try Task.checkCancellation()
+        guard (task.response as? HTTPURLResponse)?.statusCode == 200 else {
+            let code = (task.response as? HTTPURLResponse)?.statusCode.description ?? "未知"
+            throw NinebotError.firmware("下载服务器返回 HTTP \(code)")
+        }
+        guard !data.isEmpty, expectedSize == nil || data.count == expectedSize else {
+            throw NinebotError.firmware("下载文件大小不符")
+        }
+        await onProgress(DownloadProgress(route: route, received: data.count, total: data.count, verifying: true))
+        try Task.checkCancellation()
+        return data
+    }
+
+    static func ipa(for state: RemoteConfigurationService.State, session: URLSession = .shared,
+                    onProgress: Report = { _ in }) async throws -> Data {
+        let url = state.ipaURL
+        do {
+            let checksum = try await fetch(url.appendingPathExtension("sha256"), session: session,
+                                           route: .github, limit: 1024)
+            let fields = String(decoding: checksum, as: UTF8.self).split(whereSeparator: \.isWhitespace)
+            guard fields.count == 2, fields[1] == url.lastPathComponent, fields[0].count == 64,
+                  fields[0].allSatisfy(\.isHexDigit) else {
+                throw NinebotError.firmware("发布页的 IPA 校验文件无效")
+            }
+            let data = try await fetch(url, session: session, route: .github, limit: 128 * 1024 * 1024,
+                                       onProgress: onProgress)
+            guard SHA256.hash(data: data).hexString == fields[0].lowercased() else {
+                throw NinebotError.firmware("IPA 的 SHA-256 与发布页不符，请重新下载")
+            }
+            try Task.checkCancellation()
+            return data
+        } catch {
+            if Task.isCancelled || (error as? URLError)?.code == .cancelled { throw CancellationError() }
+            throw error
+        }
+    }
+}
+
 enum FirmwareFileReader {
     static func readBIN(from url: URL) throws -> Data {
         guard url.pathExtension.caseInsensitiveCompare("bin") == .orderedSame else {
@@ -284,7 +389,7 @@ actor FirmwareReleaseDownloader {
     }
 
     func download(_ firmware: ReleaseFirmware, preferredRoute: FirmwareDownloadRoute,
-                  onStatus: @MainActor (String) -> Void = { _ in }) async throws -> FirmwareDownloadResult {
+                  onProgress: AssetDownload.Report = { _ in }) async throws -> FirmwareDownloadResult {
         try Task.checkCancellation()
         let cacheURL = cacheDirectory.appendingPathComponent(firmware.sha256 + ".bin")
         if let data = try? Data(contentsOf: cacheURL), (try? firmware.validate(data)) != nil {
@@ -298,15 +403,9 @@ actor FirmwareReleaseDownloader {
             do {
                 let url = route.url(for: firmware)
                 guard attemptedURLs.insert(url).inserted else { continue }
-                await onStatus("正在通过 \(route.title) 下载 \(firmware.displayName)…")
-                var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
-                request.setValue("application/octet-stream", forHTTPHeaderField: "Accept")
-                request.setValue("NinebotDebug-iOS", forHTTPHeaderField: "User-Agent")
-                let (received, response) = try await session.data(for: request)
-                guard let response = response as? HTTPURLResponse, response.statusCode == 200 else {
-                    let code = (response as? HTTPURLResponse)?.statusCode.description ?? "未知"
-                    throw NinebotError.firmware("下载服务器返回 HTTP \(code)")
-                }
+                let received = try await AssetDownload.fetch(url, session: session, route: route,
+                                                             limit: firmware.size, expectedSize: firmware.size,
+                                                             onProgress: onProgress)
                 try firmware.validate(received)
                 data = received
             } catch {
