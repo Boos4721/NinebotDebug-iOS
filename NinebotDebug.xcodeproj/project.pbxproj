@@ -7,6 +7,8 @@
 /* Begin PBXBuildFile section */
 		A10000000000000000000012 /* TFTBootImages.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000015 /* TFTBootImages.swift */; };
 		A10000000000000000000013 /* TFTEmulator.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000016 /* TFTEmulator.swift */; };
+		A10000000000000000000017 /* TFTControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000019 /* TFTControls.swift */; };
+		A10000000000000000000018 /* TFTDebugPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000020 /* TFTDebugPanel.swift */; };
 		A10000000000000000000014 /* NinebotTFTQEMU.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A20000000000000000000017 /* NinebotTFTQEMU.framework */; };
 		A10000000000000000000015 /* NinebotTFTQEMU.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = A20000000000000000000017 /* NinebotTFTQEMU.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		A10000000000000000000016 /* TFTEmulatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000018 /* TFTEmulatorTests.swift */; };
@@ -30,6 +32,8 @@
 /* Begin PBXFileReference section */
 		A20000000000000000000015 /* TFTBootImages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TFTBootImages.swift; sourceTree = "<group>"; };
 		A20000000000000000000016 /* TFTEmulator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TFTEmulator.swift; sourceTree = "<group>"; };
+		A20000000000000000000019 /* TFTControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TFTControls.swift; sourceTree = "<group>"; };
+		A20000000000000000000020 /* TFTDebugPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TFTDebugPanel.swift; sourceTree = "<group>"; };
 		A20000000000000000000017 /* NinebotTFTQEMU.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; path = NinebotTFTQEMU.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		A20000000000000000000018 /* TFTEmulatorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TFTEmulatorTests.swift; sourceTree = "<group>"; };
 		A20000000000000000000001 /* NinebotApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NinebotApp.swift; sourceTree = "<group>"; };
@@ -54,7 +58,7 @@
 		A70000000000000000000001 = {isa = PBXGroup; children = (A70000000000000000000002 /* NinebotDebug-iOS */, A70000000000000000000003 /* Products */, ); sourceTree = "<group>"; };
 		A70000000000000000000002 /* NinebotDebug-iOS */ = {isa = PBXGroup; children = (A70000000000000000000004 /* Sources */, A70000000000000000000005 /* Tests */, A20000000000000000000004 /* Info.plist */, A20000000000000000000012 /* Assets.xcassets */, A20000000000000000000014 /* package_firmware.json */, ); sourceTree = "<group>"; };
 		A70000000000000000000003 /* Products */ = {isa = PBXGroup; children = (A20000000000000000000017 /* NinebotTFTQEMU.framework */, A20000000000000000000007 /* NinebotDebug.app */, A20000000000000000000008 /* NinebotDebugTests.xctest */, ); name = Products; sourceTree = "<group>"; };
-		A70000000000000000000004 /* Sources */ = {isa = PBXGroup; children = (A20000000000000000000015 /* TFTBootImages.swift */, A20000000000000000000016 /* TFTEmulator.swift */, A20000000000000000000001 /* NinebotApp.swift */, A20000000000000000000002 /* NinebotCore.swift */, A20000000000000000000003 /* NinebotBLE.swift */, A20000000000000000000009 /* NinebotPortCore.swift */, A20000000000000000000010 /* NinebotRemoteConfig.swift */, A20000000000000000000011 /* NinebotWiFiOTA.swift */, A20000000000000000000013 /* NinebotFirmwareDownload.swift */, ); path = Sources; sourceTree = "<group>"; };
+		A70000000000000000000004 /* Sources */ = {isa = PBXGroup; children = (A20000000000000000000015 /* TFTBootImages.swift */, A20000000000000000000016 /* TFTEmulator.swift */, A20000000000000000000019 /* TFTControls.swift */, A20000000000000000000020 /* TFTDebugPanel.swift */, A20000000000000000000001 /* NinebotApp.swift */, A20000000000000000000002 /* NinebotCore.swift */, A20000000000000000000003 /* NinebotBLE.swift */, A20000000000000000000009 /* NinebotPortCore.swift */, A20000000000000000000010 /* NinebotRemoteConfig.swift */, A20000000000000000000011 /* NinebotWiFiOTA.swift */, A20000000000000000000013 /* NinebotFirmwareDownload.swift */, ); path = Sources; sourceTree = "<group>"; };
 		A70000000000000000000005 /* Tests */ = {isa = PBXGroup; children = (A20000000000000000000018 /* TFTEmulatorTests.swift */, A20000000000000000000006 /* NinebotCoreTests.swift */, ); path = Tests; sourceTree = "<group>"; };
 /* End PBXGroup section */
 /* Begin PBXNativeTarget section */
@@ -82,7 +86,7 @@
 		};
 /* End PBXShellScriptBuildPhase section */
 /* Begin PBXSourcesBuildPhase section */
-		A90000000000000000000001 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000012 /* TFTBootImages.swift in Sources */, A10000000000000000000013 /* TFTEmulator.swift in Sources */, A10000000000000000000001 /* NinebotApp.swift in Sources */, A10000000000000000000002 /* NinebotCore.swift in Sources */, A10000000000000000000003 /* NinebotBLE.swift in Sources */, A10000000000000000000006 /* NinebotPortCore.swift in Sources */, A10000000000000000000007 /* NinebotRemoteConfig.swift in Sources */, A10000000000000000000008 /* NinebotWiFiOTA.swift in Sources */, A10000000000000000000010 /* NinebotFirmwareDownload.swift in Sources */, ); runOnlyForDeploymentPostprocessing = 0; };
+		A90000000000000000000001 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000012 /* TFTBootImages.swift in Sources */, A10000000000000000000013 /* TFTEmulator.swift in Sources */, A10000000000000000000017 /* TFTControls.swift in Sources */, A10000000000000000000018 /* TFTDebugPanel.swift in Sources */, A10000000000000000000001 /* NinebotApp.swift in Sources */, A10000000000000000000002 /* NinebotCore.swift in Sources */, A10000000000000000000003 /* NinebotBLE.swift in Sources */, A10000000000000000000006 /* NinebotPortCore.swift in Sources */, A10000000000000000000007 /* NinebotRemoteConfig.swift in Sources */, A10000000000000000000008 /* NinebotWiFiOTA.swift in Sources */, A10000000000000000000010 /* NinebotFirmwareDownload.swift in Sources */, ); runOnlyForDeploymentPostprocessing = 0; };
 		A90000000000000000000003 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000016 /* TFTEmulatorTests.swift in Sources */, A10000000000000000000005 /* NinebotCoreTests.swift in Sources */, ); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXSourcesBuildPhase section */
 /* Begin PBXTargetDependency section */

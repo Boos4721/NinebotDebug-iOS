@@ -3,6 +3,41 @@ import UniformTypeIdentifiers
 import NinebotTFTQEMU
 
 @MainActor
+final class TFTDisplay: ObservableObject {
+    @Published private(set) var image: CGImage?
+    private var frames: [ContinuousClock.Instant] = []
+    private var keyTime: ContinuousClock.Instant?
+    private(set) var keyDelay: Int?
+
+    func recordKey(at now: ContinuousClock.Instant = .now) { keyTime = now }
+
+    func cancelKeys() { keyTime = nil }
+
+    func publish(_ frame: CGImage, at now: ContinuousClock.Instant = .now) {
+        frames.removeAll { $0.duration(to: now) >= .seconds(2) }
+        frames.append(now)
+        if let keyTime {
+            let delta = keyTime.duration(to: now).components
+            keyDelay = Int(delta.seconds * 1000 + delta.attoseconds / 1_000_000_000_000_000)
+            self.keyTime = nil
+        }
+        image = frame
+    }
+
+    func updatesPerSecond(at now: ContinuousClock.Instant = .now) -> Double {
+        // Count only changed frames. An idle dashboard can legitimately show zero.
+        Double(frames.filter { $0.duration(to: now) < .seconds(2) }.count) / 2
+    }
+
+    func clear() {
+        frames.removeAll()
+        keyTime = nil
+        keyDelay = nil
+        image = nil
+    }
+}
+
+@MainActor
 final class TFTEmulator: ObservableObject {
     enum Phase: Equatable {
         case idle, preparing, starting, running, failed(String)
@@ -19,15 +54,27 @@ final class TFTEmulator: ObservableObject {
     }
 
     @Published private(set) var phase: Phase = .idle
-    @Published private(set) var screen: CGImage?
+    let display = TFTDisplay()
+    let controls: TFTControls
+    var screen: CGImage? { display.image }
     private var task: Task<Void, Never>?
     private static weak var owner: TFTEmulator?
     var active: Bool { task != nil }
 
+    init() {
+        controls = TFTControls { [display] command in
+            guard command.send() else { return false }
+            if case .press = command { display.recordKey() }
+            if case .cancelPresses = command { display.cancelKeys() }
+            return true
+        }
+    }
+
     deinit {
         guard let task else { return }
         task.cancel()
-        Task { @MainActor in
+        Task { @MainActor [controls] in
+            controls.disconnect()
             if TFTEmulator.owner == nil { tft_vm_stop() }
         }
     }
@@ -56,8 +103,12 @@ final class TFTEmulator: ObservableObject {
                 guard result == 0 else { throw NinebotError.firmware("无法启动 QEMU，请检查固件是否兼容。") }
                 self?.phase = .starting
                 try await Self.displayFrames { [weak self] image in
-                    self?.screen = image
-                    if self?.phase != .running { self?.phase = .running }
+                    guard let self, !Task.isCancelled, Self.owner === self else { return }
+                    self.display.publish(image)
+                    if self.phase != .running {
+                        self.controls.connect()
+                        self.phase = .running
+                    }
                 }
             } catch {
                 guard !Task.isCancelled, let self else { return }
@@ -70,20 +121,27 @@ final class TFTEmulator: ObservableObject {
     func stop() {
         task?.cancel()
         task = nil
+        controls.disconnect()
         if Self.owner === self {
             tft_vm_stop()
             Self.owner = nil
         }
-        screen = nil
+        display.clear()
         phase = .idle
     }
 
-    private static func displayFrames(_ publish: (CGImage) -> Void) async throws {
-        var pixels = [UInt8](repeating: 0, count: Int(TFT_LCD_WIDTH * TFT_LCD_HEIGHT) * 4)
+    // Only the preview observes frame changes. Rotation, copying and image
+    // construction run off the main actor, with just one frame in flight.
+    nonisolated private static func displayFrames(_ publish: @MainActor (CGImage) -> Void) async throws {
+        let size = Int(TFT_LCD_WIDTH * TFT_LCD_HEIGHT) * 4
+        var pixels = Data(count: size)
+        let space = CGColorSpaceCreateDeviceRGB()
+        let bitmap = CGBitmapInfo.byteOrder32Little.union(CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue))
         var last: UInt64 = 0
+        var idle = 0
         let timeout = ContinuousClock.now.advanced(by: .seconds(120))
         while !Task.isCancelled {
-            try await Task.sleep(nanoseconds: 66_000_000)
+            try await Task.sleep(for: .milliseconds(idle < 12 ? 20 : 50))
             try Task.checkCancellation()
             if tft_vm_state() == TFT_VM_FAILED {
                 throw NinebotError.firmware("模拟器意外停止，请重新启动。")
@@ -92,21 +150,23 @@ final class TFTEmulator: ObservableObject {
                 throw NinebotError.firmware("两分钟内未收到画面。请关闭开机动画重试，或换用原厂 2.5.15 固件。")
             }
             var width: Int32 = 0, height: Int32 = 0
-            let next = pixels.withUnsafeMutableBufferPointer {
-                tft_vm_frame(last, $0.baseAddress, $0.count, &width, &height)
+            let next = pixels.withUnsafeMutableBytes { bytes in
+                tft_vm_frame(last, bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count, &width, &height)
             }
-            guard next != 0 else { continue }
+            guard next != 0 else { idle += 1; continue }
+            idle = 0
             let w = Int(width), h = Int(height)
-            let bitmap = CGBitmapInfo.byteOrder32Little.union(CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue))
-            guard w > 0, h > 0, w <= TFT_LCD_WIDTH, h <= TFT_LCD_HEIGHT,
-                  let provider = CGDataProvider(data: Data(pixels.prefix(w * h * 4)) as CFData),
+            guard w == TFT_LCD_WIDTH, h == TFT_LCD_HEIGHT,
+                  let provider = CGDataProvider(data: pixels as CFData),
                   let image = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32,
-                                      bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: bitmap,
+                                      bytesPerRow: w * 4, space: space, bitmapInfo: bitmap,
                                       provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent) else {
                 throw NinebotError.firmware("仪表返回的画面无效。")
             }
             last = next
-            publish(image)
+            try Task.checkCancellation()
+            await publish(image)
+            pixels = Data(count: size)
         }
     }
 }
@@ -120,6 +180,8 @@ struct TFTEmulatorView: View {
     @State private var folderError: String?
     @State private var playIntro = false
     @State private var startedAt = Date()
+    @State private var expanded = false
+    @State private var screenshot: TFTSnapshot?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
 
@@ -165,62 +227,102 @@ struct TFTEmulatorView: View {
         }
     }
 
+    private var status: some View {
+        HStack(spacing: 8) {
+            Circle().fill(emulator.phase == .running ? Color.green : Color.secondary).frame(width: 8, height: 8)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(emulator.phase.label).font(.subheadline.weight(.semibold))
+                if emulator.phase == .running { TFTFrameStats(display: emulator.display) }
+            }
+            Spacer()
+            if emulator.phase == .running {
+                Button { if let image = emulator.screen { screenshot = TFTSnapshot(image: image) } } label: {
+                    Image(systemName: "camera").frame(width: 40, height: 44)
+                }.accessibilityLabel("分享仪表截图")
+                Button { expanded = true } label: {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right").frame(width: 40, height: 44)
+                }.accessibilityLabel("全屏预览")
+                Button("停止") { emulator.stop() }.foregroundStyle(.red).frame(minHeight: 44)
+            } else {
+                Text("854 × 480").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            }
+        }.frame(minHeight: 42)
+    }
+
+    private var startup: some View {
+        Panel {
+            sourceControls
+            if !emulator.active {
+                Text("BES2600 · 双核 Cortex-A7 · QEMU TCI").font(.caption).foregroundStyle(.secondary)
+                Toggle("播放开机动画", isOn: $playIntro)
+                Text(playIntro ? "完整动画可能需要几分钟，请保持页面在前台。" : "跳过开机动画，启动通常需要几十秒。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            HStack {
+                if let source {
+                    Button {
+                        startedAt = Date()
+                        emulator.start(source: source, playIntro: playIntro)
+                    } label: {
+                        Label(emulator.active ? "重新启动" : "启动模拟", systemImage: emulator.active ? "arrow.clockwise" : "play.fill")
+                    }.buttonStyle(PrimaryButton()).disabled(emulator.phase == .preparing)
+                }
+                if emulator.active && emulator.phase != .running {
+                    Button { emulator.stop() } label: { Label("停止", systemImage: "stop.fill") }
+                        .buttonStyle(SecondaryButton())
+                }
+            }
+        }
+    }
+
+    private var preview: some View {
+        TFTPreview(display: emulator.display, active: emulator.active, startedAt: startedAt)
+            .aspectRatio(854.0 / 480, contentMode: .fit)
+    }
+
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    HStack {
-                        Label(emulator.phase.label, systemImage: emulator.active ? "cpu" : "display")
-                            .font(.subheadline.weight(.semibold))
-                        Spacer()
-                        Text("854 × 480").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                    }
-                    Color.black.aspectRatio(854.0 / 480, contentMode: .fit)
-                        .overlay {
-                            if let screen = emulator.screen {
-                                Image(screen, scale: 1, label: Text("TFT 模拟画面")).resizable().scaledToFit()
-                            } else if emulator.active {
-                                VStack(spacing: 10) {
-                                    ProgressView().tint(.white)
-                                    Text(startedAt, style: .timer).monospacedDigit().foregroundStyle(.white)
-                                }
-                            } else {
-                                Image(systemName: "display").font(.largeTitle).foregroundStyle(.gray)
+            GeometryReader { geometry in
+                let availableWidth = min(900, geometry.size.width) - 32
+                let previewHeight = min(availableWidth * 480 / 854, max(90, geometry.size.height * 0.37))
+                VStack(spacing: 0) {
+                    status.padding(.bottom, 6)
+                    preview.clipShape(RoundedRectangle(cornerRadius: 14))
+                        .frame(height: max(0, previewHeight))
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 16) {
+                            if case let .failed(reason) = emulator.phase {
+                                Label(reason, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.orange)
                             }
-                        }
-                        .clipShape(RoundedRectangle(cornerRadius: 14))
-                    if case let .failed(reason) = emulator.phase {
-                        Label(reason, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.orange)
+                            if emulator.phase == .running { TFTDebugPanel(controls: emulator.controls) }
+                            startup
+                            Label("仅在本机模拟 2.5.15 固件，不连接或写入车辆。关闭页面或进入后台会停止模拟。", systemImage: "info.circle")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }.padding(.vertical, 14)
+                    }.scrollDismissesKeyboard(.interactively)
+                }.padding(.horizontal, 16).frame(maxWidth: 900).frame(maxWidth: .infinity)
+                .opacity(expanded ? 0 : 1).allowsHitTesting(!expanded).accessibilityHidden(expanded)
+                if expanded {
+                    let portrait = geometry.size.height > geometry.size.width
+                    ZStack(alignment: .topTrailing) {
+                        Color.black.ignoresSafeArea()
+                        preview.frame(width: portrait ? geometry.size.height : geometry.size.width,
+                                      height: portrait ? geometry.size.width : geometry.size.height)
+                            .rotationEffect(.degrees(portrait ? 90 : 0))
+                            .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
+                        Button { expanded = false } label: {
+                            Image(systemName: "xmark.circle.fill").font(.title).foregroundStyle(.white, .black.opacity(0.6)).padding()
+                        }.accessibilityLabel("退出全屏")
                     }
-                    Panel {
-                        sourceControls
-                        Text("BES2600 · 双核 Cortex-A7 · QEMU TCI").font(.caption).foregroundStyle(.secondary)
-                        Toggle("播放开机动画", isOn: $playIntro).disabled(emulator.active)
-                        Text(playIntro ? "完整动画可能需要几分钟，请保持页面在前台。" : "跳过开机动画，启动通常需要几十秒。")
-                            .font(.caption).foregroundStyle(.secondary)
-                        HStack {
-                            if let source {
-                                Button {
-                                    startedAt = Date()
-                                    emulator.start(source: source, playIntro: playIntro)
-                                } label: {
-                                    Label(emulator.active ? "重新启动" : "启动模拟", systemImage: emulator.active ? "arrow.clockwise" : "play.fill")
-                                }.buttonStyle(PrimaryButton()).disabled(emulator.phase == .preparing)
-                            }
-                            if emulator.active {
-                                Button { emulator.stop() } label: { Label("停止", systemImage: "stop.fill") }
-                                    .buttonStyle(SecondaryButton())
-                            }
-                        }
-                    }
-                    Label("只在本机运行可信来源的 2.5.15 固件。仪表数值为模拟数据，不连接或写入车辆。关闭页面或进入后台会停止模拟。", systemImage: "info.circle")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }.padding(16).frame(maxWidth: 900)
+                }
             }
             .navigationTitle("TFT 模拟器")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar(expanded ? .hidden : .visible, for: .navigationBar)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
         }
+        .sheet(item: $screenshot) { TFTShareView(image: $0.image) }
+        .onChange(of: emulator.phase) { if $0 != .running { expanded = false } }
         .fileImporter(isPresented: $pickingFolder, allowedContentTypes: [.folder]) { result in
             switch result {
             case .success(let url):
@@ -236,4 +338,51 @@ struct TFTEmulatorView: View {
         .onDisappear { emulator.stop() }
         .onChange(of: scenePhase) { if $0 == .background { emulator.stop() } }
     }
+}
+
+private struct TFTFrameStats: View {
+    let display: TFTDisplay
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { _ in
+            let delay = display.keyDelay.map { "\($0) ms" } ?? "—"
+            Text("\(display.updatesPerSecond(), specifier: "%.1f") fps · 按键→下帧 \(delay)")
+                .font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                .lineLimit(1).minimumScaleFactor(0.8)
+        }
+    }
+}
+
+private struct TFTPreview: View {
+    @ObservedObject var display: TFTDisplay
+    let active: Bool
+    let startedAt: Date
+
+    var body: some View {
+        Color.black.overlay {
+            if let screen = display.image {
+                Image(screen, scale: 1, label: Text("TFT 模拟画面")).resizable().scaledToFit()
+            } else if active {
+                VStack(spacing: 10) {
+                    ProgressView().tint(.white)
+                    Text(startedAt, style: .timer).monospacedDigit().foregroundStyle(.white)
+                }
+            } else {
+                Image(systemName: "display").font(.largeTitle).foregroundStyle(.gray)
+            }
+        }
+    }
+}
+
+private struct TFTSnapshot: Identifiable {
+    let id = UUID()
+    let image: CGImage
+}
+
+private struct TFTShareView: UIViewControllerRepresentable {
+    let image: CGImage
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: [UIImage(cgImage: image)], applicationActivities: nil)
+    }
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }

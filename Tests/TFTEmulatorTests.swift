@@ -4,6 +4,19 @@ import SwiftUI
 import UIKit
 @testable import NinebotDebug
 
+private extension XCTestCase {
+    @MainActor
+    func attachPage(_ view: UIView, name: String) {
+        let rendered = UIGraphicsImageRenderer(bounds: view.bounds).image { _ in
+            XCTAssertTrue(view.drawHierarchy(in: view.bounds, afterScreenUpdates: true))
+        }
+        let snapshot = XCTAttachment(image: rendered)
+        snapshot.name = name
+        snapshot.lifetime = .keepAlways
+        add(snapshot)
+    }
+}
+
 final class TFTEmulatorTests: XCTestCase {
     private func firmware(_ suffix: String = "") throws -> Data {
         #if targetEnvironment(simulator)
@@ -207,13 +220,8 @@ final class TFTEmulatorTests: XCTestCase {
             attachment.name = "TFT" + (suffix.isEmpty ? "_theme" : suffix)
             attachment.lifetime = .keepAlways
             add(attachment)
-            let rendered = UIGraphicsImageRenderer(bounds: page.view.bounds).image { _ in
-                XCTAssertTrue(page.view.drawHierarchy(in: page.view.bounds, afterScreenUpdates: true))
-            }
-            let snapshot = XCTAttachment(image: rendered)
-            snapshot.name = "Page" + (suffix.isEmpty ? "_theme" : suffix)
-            snapshot.lifetime = .keepAlways
-            add(snapshot)
+            attachPage(page.view, name: "Page" + (suffix.isEmpty ? "_theme" : suffix))
+            if suffix == "_stock" { try await exerciseDashboard(emulator, page: page.view, initial: screen) }
             await withCheckedContinuation { continuation in
                 root.dismiss(animated: false) { continuation.resume() }
             }
@@ -222,6 +230,71 @@ final class TFTEmulatorTests: XCTestCase {
             XCTAssertEqual(emulator.phase, .idle)
             XCTAssertNil(emulator.screen)
         }
+    }
+
+    @MainActor
+    private func exerciseDashboard(_ emulator: TFTEmulator, page: UIView, initial: CGImage) async throws {
+        let controls = emulator.controls
+        // Exclude the clock and any changes to the speed dial from the menu check.
+        let menu = CGRect(x: 0, y: 115, width: 210, height: 240)
+        let dial = CGRect(x: 300, y: 205, width: 250, height: 115)
+        func region(_ image: CGImage, _ rect: CGRect) throws -> Data {
+            let cropped = try XCTUnwrap(image.cropping(to: rect))
+            return try XCTUnwrap(UIImage(cgImage: cropped).pngData())
+        }
+        func waitForChange(_ rect: CGRect, from prior: CGImage, settle: Bool = false) async throws -> CGImage {
+            let before = try region(prior, rect)
+            var last = prior
+            var changed: ContinuousClock.Instant?
+            var latest = before
+            for _ in 0..<150 {
+                try await Task.sleep(for: .milliseconds(100))
+                if let frame = emulator.screen, frame !== last {
+                    let current = try region(frame, rect)
+                    if current != latest {
+                        latest = current
+                        changed = .now
+                    }
+                    last = frame
+                }
+                if latest != before, let changed, !settle || changed.duration(to: .now) > .seconds(1.2) { return last }
+            }
+            XCTFail("仪表区域没有响应 \(rect)")
+            return last
+        }
+        controls.press(.down)
+        let selected = try await waitForChange(menu, from: initial)
+        XCTAssertNotNil(emulator.display.keyDelay)
+        attachPage(page, name: "Page_down")
+        controls.press(.up)
+        _ = try await waitForChange(menu, from: selected)
+        controls.setSpeed(61)
+        let speed = try await waitForChange(dial, from: initial, settle: true)
+        attachPage(page, name: "Page_61")
+        controls.setSpeed(100)
+        let fullSpeed = try await waitForChange(dial, from: speed, settle: true)
+        attachPage(page, name: "Page_100")
+        controls.setClock(minutes: 23 * 60 + 59)
+        controls.runDemo()
+        let start = ContinuousClock.now
+        for beat in [5, 15, 21, 28, 36, 49] {
+            try await Task.sleep(until: start.advanced(by: .seconds(beat)), clock: .continuous)
+            XCTAssertEqual(emulator.phase, .running)
+            XCTAssertNil(controls.warning)
+            let current = try XCTUnwrap(emulator.screen)
+            if beat == 28 {
+                XCTAssertEqual(controls.value(.speed), 1000)
+                XCTAssertEqual(try region(current, dial), try region(fullSpeed, dial))
+            }
+            attachPage(page, name: "Demo_\(beat)")
+        }
+        XCTAssertNil(controls.demoTime)
+        XCTAssertTrue(controls.isOn(.parked))
+        XCTAssertEqual(controls.value(.speed), 0)
+        controls.setClock(minutes: nil)
+        controls.toggle(.charging)
+        _ = try await waitForChange(dial, from: try XCTUnwrap(emulator.screen), settle: true)
+        attachPage(page, name: "Page_charge")
     }
 
     /// Require content across both sides of the panel and the status bars, not just a splash logo.
@@ -245,5 +318,311 @@ final class TFTEmulatorTests: XCTestCase {
             }
         }
         return min(left, right, top) > 150 && bottom > 400 && center > 250 && (red > 1000) == theme
+    }
+}
+
+@MainActor
+final class TFTControlsTests: XCTestCase {
+    func testKeysRepeatAndRejectInputOutsideSession() {
+        var commands: [TFTCommand] = []
+        let controls = TFTControls { commands.append($0); return true }
+        controls.press(.down)
+        controls.runDemo()
+        controls.setSpeed(61)
+        controls.toggle(.charging)
+        XCTAssertTrue(commands.isEmpty)
+        controls.connect()
+        let inputs: [(TFTProperty, UInt32)] = [(.roller, 1), (.roller, 2), (.roller, 3), (.roller, 4),
+                                                (.roller, 5), (.media, 1), (.media, 2), (.custom, 1), (.auto, 1)]
+        XCTAssertEqual(TFTKey.allCases.count, inputs.count)
+        for (key, expected) in zip(TFTKey.allCases, inputs) {
+            XCTAssertEqual(key.input.0, expected.0)
+            XCTAssertEqual(key.input.1, expected.1)
+            controls.press(key)
+            controls.press(key)
+        }
+        XCTAssertEqual(commands, TFTKey.allCases.flatMap { [.press($0), .press($0)] })
+        controls.reset()
+        XCTAssertEqual(commands.last, .cancelPresses)
+        controls.disconnect()
+        commands.removeAll()
+        controls.press(.up)
+        controls.select(.fast)
+        controls.setPower(1000)
+        controls.setClock(minutes: 60)
+        controls.setData(.battery, 5)
+        controls.reset()
+        XCTAssertTrue(commands.isEmpty)
+        XCTAssertTrue(controls.isOn(.parked))
+    }
+
+    func testManualSpeedSignedPowerAndGearConfiguration() {
+        var sent: [TFTCommand] = []
+        let controls = TFTControls { sent.append($0); return true }
+        controls.connect()
+        controls.setSpeed(61)
+        XCTAssertEqual(sent, [.value(.parked, 0), .value(.speed, 610), .value(.realSpeed, 610)])
+        controls.moveSpeedSlider(to: 605)
+        XCTAssertEqual(controls.value(.speed), 605)
+        controls.setSpeed(Int.max)
+        XCTAssertEqual(controls.value(.realSpeed), 1200)
+        controls.setPower(-1000)
+        XCTAssertEqual(sent.last, .value(.power, 64536))
+        controls.setPower(.min)
+        XCTAssertEqual(controls.value(.power), -3000)
+        controls.setPower(.max)
+        XCTAssertEqual(controls.value(.power), 12000)
+        controls.select(nil)
+        XCTAssertTrue(controls.isOn(.parked))
+        XCTAssertEqual(controls.value(.speed), 0)
+        XCTAssertEqual(controls.value(.power), 0)
+        for gear in TFTGear.allCases {
+            if !controls.available(gear) { controls.toggleGear(gear) }
+            controls.select(gear)
+            XCTAssertEqual(controls.value(.gear), gear.rawValue)
+            XCTAssertFalse(controls.isOn(.parked))
+            controls.toggleGear(gear)
+            XCTAssertEqual(controls.value(.gear), TFTGear.automatic.rawValue)
+            XCTAssertEqual(controls.available(gear), gear == .automatic)
+        }
+        controls.select(.sport)
+        XCTAssertEqual(controls.value(.gear), TFTGear.automatic.rawValue)
+    }
+
+    func testFollowSpeedCalculatesDriveAndRegenAndAllowsTakeover() {
+        let controls = TFTControls { _ in true }
+        controls.connect()
+        controls.setData(.maxPower, 800)
+        controls.setData(.maxRecovery, 400)
+        controls.setFollowing(true)
+        controls.moveSpeedSlider(to: 600)
+        controls.advance(seconds: 4)
+        XCTAssertEqual(controls.value(.speed), 173)
+        XCTAssertEqual(controls.value(.power), 800)
+        controls.advance(seconds: 11)
+        XCTAssertEqual(controls.value(.speed), 600)
+        controls.moveSpeedSlider(to: 0)
+        controls.advance(seconds: 1)
+        XCTAssertEqual(controls.value(.power), -400)
+        controls.toggle(.recovery)
+        controls.advance(seconds: 1)
+        XCTAssertEqual(controls.value(.power), 0)
+        controls.advance(seconds: 10)
+        XCTAssertTrue(controls.isOn(.parked))
+        controls.setSpeed(100)
+        controls.advance(seconds: 3)
+        XCTAssertNil(controls.targetSpeed)
+        XCTAssertEqual(controls.value(.speed), 1000)
+    }
+
+    func testDesktopDemoSequenceAndRestore() {
+        let controls = TFTControls { _ in true }
+        controls.connect()
+        controls.setData(.temperature, 69)
+        controls.toggleGear(.x2)
+        controls.runDemo()
+        XCTAssertTrue(controls.available(.x2))
+        XCTAssertEqual(controls.value(.gear), TFTGear.automatic.rawValue)
+        XCTAssertTrue(controls.isOn(.lowBeam))
+        XCTAssertEqual(controls.value(.temperature), 76)
+        controls.advance(seconds: .nan)
+        controls.advance(seconds: -1)
+        XCTAssertEqual(controls.demoTime, 0)
+        controls.advance(seconds: 3)
+        XCTAssertTrue(controls.isOn(.left))
+        XCTAssertGreaterThan(controls.value(.speed), 0)
+        controls.advance(seconds: 4)
+        XCTAssertFalse(controls.isOn(.left))
+        XCTAssertTrue(controls.isOn(.right))
+        controls.advance(seconds: 4)
+        XCTAssertTrue(controls.indicators.isEmpty)
+        XCTAssertTrue(controls.isOn(.highBeam))
+        XCTAssertFalse(controls.isOn(.lowBeam))
+        controls.advance(seconds: 2)
+        XCTAssertTrue(controls.isOn(.music))
+        XCTAssertFalse(controls.isOn(.highBeam))
+        controls.advance(seconds: 5)
+        XCTAssertTrue(controls.isOn(.incoming))
+        controls.advance(seconds: 4)
+        XCTAssertFalse(controls.isOn(.incoming))
+        XCTAssertFalse(controls.isOn(.music))
+        XCTAssertEqual(controls.value(.gear), TFTGear.x2.rawValue)
+        controls.advance(seconds: 9)
+        XCTAssertEqual(controls.value(.speed), 1000)
+        XCTAssertTrue(controls.isOn(.brake))
+        controls.advance(seconds: 5)
+        XCTAssertLessThan(controls.value(.power), 0)
+        controls.advance(seconds: 11)
+        XCTAssertNil(controls.demoTime)
+        XCTAssertFalse(controls.available(.x2))
+        XCTAssertFalse(controls.isOn(.brake))
+        XCTAssertTrue(controls.isOn(.parked))
+        XCTAssertEqual(controls.value(.speed), 0)
+        XCTAssertEqual(controls.value(.temperature), 69)
+    }
+
+    func testResetAndRestartCancelOldTimers() async throws {
+        var sent: [TFTCommand] = []
+        let controls = TFTControls { sent.append($0); return true }
+        controls.connect()
+        controls.runDemo()
+        controls.advance(seconds: 4)
+        controls.setData(.temperature, 92)
+        controls.setSpeed(61)
+        XCTAssertNil(controls.demoTime)
+        XCTAssertEqual(controls.value(.temperature), 92)
+        XCTAssertTrue(controls.indicators.isEmpty)
+        controls.advance(seconds: 45)
+        XCTAssertEqual(controls.value(.speed), 610)
+        controls.runDemo()
+        controls.advance(seconds: 20)
+        controls.disconnect()
+        controls.connect()
+        sent.removeAll()
+        try await Task.sleep(for: .milliseconds(450))
+        XCTAssertTrue(sent.isEmpty)
+        XCTAssertNil(controls.demoTime)
+        XCTAssertFalse(controls.isOn(.incoming))
+        XCTAssertEqual(controls.value(.temperature), 95)
+    }
+
+    func testChargeClockAndVehicleData() {
+        let controls = TFTControls { _ in true }
+        controls.connect()
+        controls.setSpeed(60)
+        controls.toggle(.charging)
+        XCTAssertTrue(controls.isOn(.parked))
+        controls.advance(seconds: 1.5)
+        XCTAssertEqual(controls.value(.battery), 78)
+        controls.advance(seconds: 0.5)
+        XCTAssertEqual(controls.value(.battery), 79)
+        controls.advance(seconds: 200)
+        XCTAssertEqual(controls.value(.totalBattery), 100)
+        controls.setData(.battery, 5)
+        controls.advance(seconds: 4)
+        XCTAssertEqual(controls.value(.totalBattery), 7)
+        controls.select(.eco)
+        XCTAssertFalse(controls.isOn(.charging))
+        controls.setClock(minutes: 23 * 60 + 59)
+        controls.setClock(minutes: 1440)
+        controls.setClock(minutes: -1)
+        XCTAssertEqual(controls.value(.clock), 0x173b00)
+        controls.setClock(minutes: 0)
+        XCTAssertEqual(controls.value(.clock), 0)
+        controls.setClock(minutes: nil)
+        XCTAssertEqual(controls.value(.clock), Int(UInt32.max))
+        controls.setData(.frontPressure, .max)
+        controls.setData(.odometer, .max)
+        controls.setData(.trip, .max)
+        controls.setData(.range, -1)
+        controls.setData(.speed, 100)
+        XCTAssertEqual(controls.value(.frontPressure), 255)
+        XCTAssertEqual(controls.value(.odometer), Int(UInt32.max))
+        XCTAssertEqual(controls.value(.trip), 65535)
+        XCTAssertEqual(controls.value(.range), 0)
+        XCTAssertEqual(controls.value(.speed), 0)
+    }
+
+    func testIndicatorsStatusAndRejectedOutputs() {
+        var accepted = false
+        let controls = TFTControls { _ in accepted }
+        controls.connect()
+        controls.press(.up)
+        XCTAssertNotNil(controls.warning)
+        controls.toggle(.incoming)
+        XCTAssertFalse(controls.isOn(.incoming))
+        controls.toggle(.stand)
+        XCTAssertFalse(controls.isOn(.stand))
+        XCTAssertNotNil(controls.warning)
+        accepted = true
+        controls.toggle(.left)
+        controls.advance(seconds: 0.4)
+        XCTAssertTrue(controls.isOn(.left))
+        XCTAssertEqual(controls.value(.left), 0)
+        controls.advance(seconds: 0.4)
+        XCTAssertEqual(controls.value(.left), 1)
+        controls.toggle(.lowBeam)
+        controls.toggle(.highBeam)
+        XCTAssertFalse(controls.isOn(.lowBeam))
+        let states: [TFTProperty] = [.tcs, .safetyLock, .headLock, .hot, .cold, .seat, .brake, .cruise, .autoLight]
+        for state in states { controls.toggle(state); XCTAssertTrue(controls.isOn(state)) }
+        controls.reset()
+        for state in states { XCTAssertFalse(controls.isOn(state)) }
+        XCTAssertNil(controls.warning)
+    }
+
+    func testPhoneFieldsValidateBothUTF8LengthsBeforeSending() {
+        var commands: [TFTCommand] = []
+        let controls = TFTControls { commands.append($0); return true }
+        controls.connect()
+        controls.phone = String(repeating: "0", count: 20)
+        controls.toggle(.incoming)
+        XCTAssertTrue(commands.isEmpty)
+        XCTAssertNotNil(controls.warning)
+        controls.phone = String(repeating: "0", count: 19)
+        controls.contact = String(repeating: "车", count: 21)
+        controls.toggle(.incoming)
+        XCTAssertEqual(commands, [.text(.contact, controls.contact), .text(.phone, controls.phone), .value(.incoming, 1)])
+        controls.toggle(.incoming)
+        commands.removeAll()
+        controls.track = "test\0invalid"
+        controls.toggle(.music)
+        controls.track = String(repeating: "车", count: 22)
+        controls.toggle(.music)
+        XCTAssertTrue(commands.isEmpty)
+        controls.track = "模拟音乐"
+        controls.toggle(.music)
+        XCTAssertEqual(commands, [.text(.track, controls.track), .text(.artist, controls.artist),
+                                  .value(.musicConnected, 1), .value(.music, 1)])
+        XCTAssertNil(controls.warning)
+    }
+
+    func testDisplayCountsDistinctFramesAndClearsOldTiming() throws {
+        let display = TFTDisplay()
+        let image = try XCTUnwrap(UIGraphicsImageRenderer(size: CGSize(width: 2, height: 2)).image { _ in }.cgImage)
+        let start = ContinuousClock.now
+        display.recordKey(at: start)
+        display.publish(image, at: start.advanced(by: .milliseconds(210)))
+        display.publish(image, at: start.advanced(by: .seconds(1)))
+        XCTAssertEqual(display.keyDelay, 210)
+        XCTAssertEqual(display.updatesPerSecond(at: start.advanced(by: .seconds(1))), 1)
+        XCTAssertEqual(display.updatesPerSecond(at: start.advanced(by: .seconds(4))), 0)
+        display.recordKey(at: start.advanced(by: .seconds(4)))
+        display.cancelKeys()
+        display.publish(image, at: start.advanced(by: .seconds(5)))
+        XCTAssertEqual(display.keyDelay, 210)
+        display.clear()
+        XCTAssertNil(display.image)
+        XCTAssertNil(display.keyDelay)
+    }
+
+    func testDebugPanelsFitCompactWidth() async throws {
+        let controls = TFTControls { _ in true }
+        controls.connect()
+        controls.setSpeed(61)
+        // UIKit-backed controls such as sliders need a live window to render.
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let root = UIViewController()
+        window.rootViewController = root
+        window.isHidden = false
+        defer { window.isHidden = true }
+        for tab in TFTDebugPanel.Tab.allCases {
+            let panel = TFTDebugPanel(controls: controls, tab: tab).padding(12).background(Color(uiColor: .systemBackground))
+            let host = UIHostingController(rootView: panel)
+            root.addChild(host)
+            let size = host.sizeThatFits(in: CGSize(width: 320, height: CGFloat.greatestFiniteMagnitude))
+            XCTAssertLessThanOrEqual(size.width, 320, tab.rawValue)
+            XCTAssertGreaterThan(size.height, 200, tab.rawValue)
+            host.view.frame = CGRect(origin: CGPoint(x: 0, y: root.view.safeAreaInsets.top), size: size)
+            root.view.addSubview(host.view)
+            host.didMove(toParent: root)
+            host.view.layoutIfNeeded()
+            try await Task.sleep(for: .milliseconds(50))
+            attachPage(host.view, name: "Panel_\(tab)")
+            host.willMove(toParent: nil)
+            host.view.removeFromSuperview()
+            host.removeFromParent()
+        }
     }
 }
