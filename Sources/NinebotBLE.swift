@@ -20,7 +20,11 @@ final class NinebotBLEController: NSObject, ObservableObject {
     @Published private(set) var identitySerial: String?
     @Published private(set) var authenticated = false
     @Published private(set) var isHandshaking = false
-    @Published private(set) var isBusy = false
+    @Published private(set) var isWritingFirmware = false
+    @Published private(set) var bfgSnapshot: BFGSnapshot?
+    @Published private var bfgTask: Task<Void, Never>?
+    var isReadingBFG: Bool { bfgTask != nil }
+    var isBusy: Bool { isWritingFirmware || isReadingBFG }
     @Published private(set) var isScanning = false
     @Published private(set) var extractionSupported = false
     @Published private(set) var powerSample: PowerDiagnosticSample?
@@ -173,6 +177,7 @@ final class NinebotBLEController: NSObject, ObservableObject {
     }
 
     func setHandleRGB(_ color: Data) {
+        guard !isBusy else { return }
         guard authenticated else { status = "请先认证"; return }
         guard color.count == 4 else { status = "RGB 数据应为 4 字节 RGBA/RGBW"; return }
         Task {
@@ -183,6 +188,36 @@ final class NinebotBLEController: NSObject, ObservableObject {
                 status = "RGB 指令已发送"
             } catch { status = "RGB 写入失败：\(error.localizedDescription)" }
         }
+    }
+
+    func readBFG() {
+        guard authenticated, !isHandshaking, !isBusy, pending == nil else { return }
+        bfgSnapshot = nil
+        status = "正在读取 BFG 电池计量…"
+        bfgTask = Task {
+            defer { if !Task.isCancelled { bfgTask = nil } }
+            do {
+                let profile = try await readBFGRegister(.profile)
+                let charge = try await readBFGRegister(.charge)
+                let capacity = try await readBFGRegister(.capacity)
+                let voltage: UInt16?
+                do { voltage = try await readBFGRegister(.displayVoltage) }
+                catch NinebotError.bluetooth { voltage = nil }
+                try Task.checkCancellation()
+                bfgSnapshot = BFGSnapshot(profile: UInt8(profile), charge: UInt8(charge),
+                                          reportedCapacityMAh: capacity, displayVoltageConfig: voltage)
+                status = voltage == nil ? "已读取 BFG，仪表电压配置暂不可用" : "BFG 电池计量已更新"
+            } catch {
+                if !Task.isCancelled { status = "BFG 读取失败：\(error.localizedDescription)" }
+            }
+        }
+    }
+
+    private func readBFGRegister(_ register: BFGRegister) async throws -> UInt16 {
+        try Task.checkCancellation()
+        let reply = try await sendEncrypted(register.request, timeout: 4) { register.value(from: $0) != nil }
+        guard let value = register.value(from: reply) else { throw NinebotError.invalidFrame }
+        return value
     }
 
     func readPowerDiagnostic() {
@@ -408,9 +443,9 @@ final class NinebotBLEController: NSObject, ObservableObject {
         guard authenticated else { status = "请先认证"; return }
         guard let wifiInfo else { status = "请先读取 TFT Wi-Fi 信息"; return }
         guard !isBusy, !data.isEmpty else { status = data.isEmpty ? "固件文件为空" : status; return }
-        isBusy = true; estimatedRemaining = nil; firmwareStartedAt = Date()
+        isWritingFirmware = true; estimatedRemaining = nil; firmwareStartedAt = Date()
         Task {
-            defer { isBusy = false }
+            defer { isWritingFirmware = false }
             do {
                 try await NinebotWiFiOTA.write(wifi: wifiInfo, firmware: data, onStatus: { [weak self] message in
                     self?.status = message
@@ -431,11 +466,11 @@ final class NinebotBLEController: NSObject, ObservableObject {
         guard authenticated else { status = "请先认证"; return }
         guard !data.isEmpty else { status = "固件文件为空"; return }
         guard !isBusy else { return }
-        isBusy = true
+        isWritingFirmware = true
         firmwareStartedAt = Date()
         estimatedRemaining = nil
         Task {
-            defer { isBusy = false }
+            defer { isWritingFirmware = false }
             do {
                 status = "\(isTFT ? "TFT" : "DIS") IAP BEGIN…"
                 var begin = le32(UInt32(data.count))
@@ -695,6 +730,9 @@ final class NinebotBLEController: NSObject, ObservableObject {
         pending.continuation.resume(with: result)
     }
     private func resetSession() {
+        bfgTask?.cancel()
+        bfgTask = nil
+        bfgSnapshot = nil
         handshakeTask?.cancel()
         handshakeTask = nil
         isHandshaking = false

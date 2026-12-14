@@ -49,6 +49,54 @@ struct TFTWifiInfo: Equatable {
     var hasCredentials: Bool { !ssid.isEmpty && password.count >= 8 }
 }
 
+struct BFGSnapshot: Equatable {
+    let profile: UInt8
+    let charge: UInt8
+    let reportedCapacityMAh: UInt16
+    let displayVoltageConfig: UInt16?
+
+    // BFG voltage codes are zero-based. The DIS configuration starts at one.
+    private static let voltages = [72, 60, 48]
+    private static let capacities = [20000, 10500, 18000, 36000, 10500, 26000, 14000, 38000,
+                                     13000, 22000, 39000, 45000, 46000, 55000, 52000, 18000]
+
+    var chargePercent: Int? { charge <= 100 ? Int(charge) : nil }
+    var nominalVoltage: Int? {
+        let code = Int(profile & 0x0F)
+        return Self.voltages.indices.contains(code) ? Self.voltages[code] : nil
+    }
+    var nominalCapacityMAh: Int? {
+        guard nominalVoltage != nil else { return nil }
+        // The 48 V variant of capacity slot 5 uses 24.5 Ah, not the usual 26 Ah.
+        return profile == 0x52 ? 24500 : Self.capacities[Int(profile >> 4)]
+    }
+    var displayVoltage: Int? {
+        guard let displayVoltageConfig else { return nil }
+        let index = Int(displayVoltageConfig & 0x0F) - 1
+        return Self.voltages.indices.contains(index) ? Self.voltages[index] : nil
+    }
+    var voltageMismatch: Bool {
+        guard let nominalVoltage, let displayVoltage else { return false }
+        return nominalVoltage != displayVoltage
+    }
+}
+
+enum BFGRegister: UInt8, CaseIterable {
+    case profile = 0x00, charge = 0x02, capacity = 0x1C, displayVoltage = 0x92
+
+    private var module: UInt8 { self == .displayVoltage ? 0x01 : 0x10 }
+    private var length: UInt8 { self == .profile || self == .charge ? 1 : 2 }
+    var request: Data { Data([0x5A, 0xA5, 1, 0x3E, module, 0x01, rawValue, length]) }
+
+    func value(from frame: Data) -> UInt16? {
+        let bytes = Data(frame)
+        guard bytes.count >= 7 + Int(length), bytes.count <= 9,
+              bytes.prefix(7) == Data([0x5A, 0xA5, UInt8(bytes.count - 7), module, 0x3E, 0x04, rawValue]) else { return nil }
+        // Some meters return a full word for single-byte reads.
+        return length == 1 ? UInt16(bytes[7]) : u16(bytes, 7)
+    }
+}
+
 struct RGBColorValue: Equatable {
     var red: Int
     var green: Int

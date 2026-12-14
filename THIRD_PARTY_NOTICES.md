@@ -18,6 +18,19 @@ archives. Extract it and run `Scripts/package-unsigned-ipa.sh` on a Mac with
 Xcode and the build tools listed in the README to rebuild the app. No dashboard
 firmware, fonts, screenshots or extracted media are linked into either framework.
 
+## BFG battery diagnostics
+
+The BFG profile capacity table, voltage mappings and read-only register layout
+were checked against `yangslhappy/NinebotDebug-web` at `4f0c6cec24a97e572ad50a472980cb947440498f`
+(`src/protocol/bfg.ts` and `src/protocol/vendor/client.ts`).
+
+Copyright (c) 2026 NinebotDebug-web contributors
+
+Copyright (c) 2025 EVWD1337 (恶世) — upstream NinebotDebug
+
+These components use the MIT License. The permission notice, conditions and
+warranty disclaimer in [LICENSE](LICENSE) apply with the copyrights above.
+
 ## AndroidX and Material Components
 
 This project uses AndroidX and Material Components for Android under the

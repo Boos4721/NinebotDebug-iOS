@@ -122,6 +122,7 @@ struct DashboardView: View {
                         header
                         connectionCard
                         if let serial = ble.identitySerial { identityCard(serial) }
+                        bfgCard
                         vehicleDiagnosticsCard
                         footer
                     }.padding(16)
@@ -340,6 +341,38 @@ struct DashboardView: View {
         }
     }
 
+    private var bfgCard: some View {
+        Panel {
+            cardTitle("BFG 电池计量", subtitle: "只读诊断 · 读取电量、容量和电压配置", icon: "battery.75")
+            HStack {
+                Button { ble.readBFG() } label: {
+                    if ble.isReadingBFG {
+                        HStack { ProgressView().controlSize(.small); Text("读取中…") }
+                    } else {
+                        Label(ble.bfgSnapshot == nil ? "读取电池信息" : "重新读取", systemImage: "arrow.clockwise")
+                    }
+                }.buttonStyle(SecondaryButton()).disabled(!ble.authenticated || ble.isBusy || ble.isHandshaking)
+                if !ble.authenticated { Text("请先连接并认证车辆").font(.caption).foregroundStyle(.secondary) }
+            }
+            if let sample = ble.bfgSnapshot {
+                VStack(spacing: 8) {
+                    LabeledContent("剩余电量", value: sample.chargePercent.map { "\($0)%" } ?? "未知")
+                    LabeledContent("容量档位", value: String(format: "0x%02X", sample.profile))
+                    LabeledContent("档位标称容量", value: sample.nominalCapacityMAh.map { "\($0.formatted()) mAh" } ?? "未知")
+                    LabeledContent("模块上报容量", value: sample.reportedCapacityMAh == .max ? "未知" : "\(sample.reportedCapacityMAh.formatted()) mAh")
+                    LabeledContent("BFG 标称电压", value: sample.nominalVoltage.map { "\($0) V" } ?? "未知")
+                    LabeledContent("仪表电压配置", value: sample.displayVoltage.map { "\($0) V" } ?? (sample.displayVoltageConfig == nil ? "未读取到" : "未知"))
+                }.font(.subheadline.monospacedDigit())
+                if sample.voltageMismatch {
+                    Label("仪表与 BFG 电压配置不一致，请核对电池和仪表型号。", systemImage: "exclamationmark.triangle")
+                        .font(.caption).foregroundStyle(.orange)
+                }
+                Text("电压为配置值。上报容量由模块提供，不能单独用于判断电池健康。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
     private var vehicleDiagnosticsCard: some View {
         VStack(spacing: 18) {
             Panel {
@@ -449,7 +482,7 @@ struct DashboardView: View {
                     Button { confirmingTFT = true; useTFTWiFiOTA = false; confirmationStage = 0; showWriteAlert = true } label: { Label("BLE 刷写", systemImage: "antenna.radiowaves.left.and.right") }.buttonStyle(PrimaryButton())
                     Button { confirmingTFT = true; useTFTWiFiOTA = true; confirmationStage = 0; showWriteAlert = true } label: { Label("Wi-Fi 高速 OTA", systemImage: "wifi") }.buttonStyle(PrimaryButton()).disabled(ble.wifiInfo == nil)
                 }.disabled(!ble.authenticated || ble.isBusy || firmwareDownloadTask != nil)
-                if ble.isBusy { ProgressView(value: progress).tint(Color.ninebotAccent) }
+                if ble.isWritingFirmware { ProgressView(value: progress).tint(Color.ninebotAccent) }
                 if useTFTWiFiOTA && ble.wifiInfo != nil { Text("开始前先在 iPhone 设置中加入仪表热点；OTA 会通过 192.168.1.1:16868 执行。").font(.caption).foregroundStyle(.orange) }
                 if let eta = ble.estimatedRemaining { Text("预计剩余 \(Int(eta).formatted()) 秒").font(.caption.monospacedDigit()).foregroundStyle(Color.ninebotAccent) }
             }

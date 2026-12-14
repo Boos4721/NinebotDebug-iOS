@@ -151,6 +151,80 @@ final class NinebotPairingTests: XCTestCase {
 }
 
 @MainActor
+final class BFGReadTests: XCTestCase {
+    private func authenticatedDashboard() async throws -> (PairingDashboard, Encryption2) {
+        let password = Data(repeating: 0xAB, count: 16)
+        let dashboard = try PairingDashboard(storedKey: password)
+        dashboard.controller.readBFG()
+        XCTAssertFalse(dashboard.controller.isReadingBFG)
+        XCTAssertTrue(dashboard.writes.isEmpty)
+        try await dashboard.identify()
+        dashboard.controller.loginWithSavedKey()
+        try await dashboard.waitForWrites(2)
+        let session = try dashboard.session(for: password)
+        let reply = dashboard.reply(command: 0x5D, result: 1)
+        dashboard.controller.receiveNotification(try session.encryptFrame(counter: 3, frame: reply))
+        try await dashboard.waitForCompletion()
+        XCTAssertTrue(dashboard.controller.authenticated)
+        return (dashboard, session)
+    }
+
+    private func respondToRead(_ dashboard: PairingDashboard, session: Encryption2, includeVoltage: Bool) async throws {
+        let requests: [[UInt8]] = [[0x10, 0, 1], [0x10, 2, 1], [0x10, 0x1C, 2], [1, 0x92, 2]]
+        let replies: [[UInt8]] = [[0x52], [86], [0xB4, 0x5F], [0x03, 0xAB]]
+        dashboard.controller.readBFG()
+        dashboard.controller.readBFG()
+        XCTAssertTrue(dashboard.controller.isBusy)
+        XCTAssertFalse(dashboard.controller.isWritingFirmware)
+        for (index, fields) in requests.enumerated() {
+            try await dashboard.waitForWrites(index + 3)
+            let request = try session.decryptFrame(XCTUnwrap(dashboard.writes.last))
+            XCTAssertTrue(request.valid)
+            XCTAssertEqual(request.plain, Data([0x5A, 0xA5, 1, 0x3E, fields[0], 1, fields[1], fields[2]]))
+            if !includeVoltage && index == 3 { break }
+            let frame = Data([0x5A, 0xA5, fields[2], fields[0], 0x3E, 4, fields[1]] + replies[index])
+            let packet = try session.encryptFrame(counter: UInt16(5 + index * 2), frame: frame)
+            dashboard.controller.receiveNotification(packet.prefix(3))
+            dashboard.controller.receiveNotification(packet.dropFirst(3))
+        }
+        try await dashboard.waitForBFG()
+        XCTAssertEqual(dashboard.writes.count, 6)
+    }
+
+    func testAuthenticatedReadsAreSerializedAndDisconnectClearsSample() async throws {
+        let (dashboard, session) = try await authenticatedDashboard()
+        try await respondToRead(dashboard, session: session, includeVoltage: true)
+        XCTAssertEqual(dashboard.controller.bfgSnapshot, BFGSnapshot(profile: 0x52, charge: 86, reportedCapacityMAh: 24500,
+                                                                     displayVoltageConfig: 0xAB03))
+        XCTAssertFalse(dashboard.controller.isBusy)
+        dashboard.controller.disconnect()
+        XCTAssertNil(dashboard.controller.bfgSnapshot)
+    }
+
+    func testMissingDisplayReplyPreservesBFGSample() async throws {
+        let (dashboard, session) = try await authenticatedDashboard()
+        defer { dashboard.controller.disconnect() }
+        try await respondToRead(dashboard, session: session, includeVoltage: false)
+        let snapshot = try XCTUnwrap(dashboard.controller.bfgSnapshot)
+        XCTAssertNil(snapshot.displayVoltage)
+        XCTAssertEqual(snapshot.chargePercent, 86)
+        XCTAssertEqual(snapshot.reportedCapacityMAh, 24500)
+    }
+
+    func testDisconnectDuringReadCancelsRemainingRequests() async throws {
+        let (dashboard, _) = try await authenticatedDashboard()
+        dashboard.controller.readBFG()
+        try await dashboard.waitForWrites(3)
+        dashboard.controller.disconnect()
+        await Task.yield()
+        XCTAssertNil(dashboard.controller.bfgSnapshot)
+        XCTAssertFalse(dashboard.controller.isBusy)
+        XCTAssertEqual(dashboard.controller.status, "已断开")
+        XCTAssertEqual(dashboard.writes.count, 3)
+    }
+}
+
+@MainActor
 private final class PairingDashboard {
     struct SavedKey: Equatable {
         let password: Data
@@ -256,6 +330,10 @@ private final class PairingDashboard {
 
     func waitForCompletion() async throws {
         try await wait("等待蓝牙握手结束") { !controller.isHandshaking }
+    }
+
+    func waitForBFG() async throws {
+        try await wait("等待电池信息读取结束") { !controller.isReadingBFG }
     }
 
     private func wait(_ description: String, until predicate: () -> Bool) async throws {
@@ -607,6 +685,41 @@ final class NinebotCoreTests: XCTestCase {
         let firmware = ReleaseFirmware(fileName: "fixture.bin", sha256: "525b592022adbd420f11ea18051decba4165fec521fc95e029859fb180229551",
                                        size: downloadPayload.count, displayName: "Fixture", note: nil)
         try await body(firmware, FirmwareReleaseDownloader(session: session, cacheDirectory: directory), directory)
+    }
+
+    func testBFGProfilesVoltageComparisonAndInvalidValues() {
+        let sample = BFGSnapshot(profile: 0x52, charge: 100, reportedCapacityMAh: 24500, displayVoltageConfig: 0xF003)
+        XCTAssertEqual(sample.nominalVoltage, 48)
+        XCTAssertEqual(sample.displayVoltage, 48)
+        XCTAssertFalse(sample.voltageMismatch)
+        XCTAssertEqual(sample.chargePercent, 100)
+        XCTAssertEqual(sample.nominalCapacityMAh, 24500)
+        let other = BFGSnapshot(profile: 0x51, charge: 0, reportedCapacityMAh: 26000, displayVoltageConfig: 1)
+        XCTAssertEqual(other.nominalVoltage, 60)
+        XCTAssertEqual(other.nominalCapacityMAh, 26000)
+        XCTAssertEqual(other.displayVoltage, 72)
+        XCTAssertTrue(other.voltageMismatch)
+        XCTAssertEqual(other.chargePercent, 0)
+        let unknown = BFGSnapshot(profile: 0xFF, charge: 255, reportedCapacityMAh: 0, displayVoltageConfig: 0)
+        XCTAssertNil(unknown.chargePercent)
+        XCTAssertNil(unknown.nominalCapacityMAh)
+        XCTAssertNil(unknown.nominalVoltage)
+        XCTAssertNil(unknown.displayVoltage)
+        XCTAssertFalse(unknown.voltageMismatch)
+    }
+
+    func testBFGValidatesReplyHeadersLengthsAndNonzeroDataIndices() {
+        let reply = Data([0x5A, 0xA5, 2, 0x10, 0x3E, 4, 0x1C, 0xB4, 0x5F])
+        XCTAssertEqual(BFGRegister.capacity.value(from: (Data([0]) + reply).dropFirst()), 24500)
+        XCTAssertNil(BFGRegister.displayVoltage.value(from: reply))
+        XCTAssertNil(BFGRegister.capacity.value(from: reply.dropLast()))
+        XCTAssertNil(BFGRegister.profile.value(from: Data()))
+        XCTAssertEqual(BFGRegister.profile.value(from: Data([0x5A, 0xA5, 2, 0x10, 0x3E, 4, 0, 0x52, 0x99])), 0x52)
+        for i in 0..<7 {
+            var invalid = reply
+            invalid[i] ^= 1
+            XCTAssertNil(BFGRegister.capacity.value(from: invalid))
+        }
     }
 
     func testPowerPeakProtocolRoundTripAndRejectsInconsistentPercent() throws {
