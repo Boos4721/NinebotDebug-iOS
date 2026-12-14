@@ -28,12 +28,14 @@ static uint64_t generation, active_generation;
 static uint8_t screens[3][TFT_LCD_WIDTH * TFT_LCD_HEIGHT * 3];
 static int front, reading = -1;
 static uint64_t sequence;
+static int64_t last_flip;
 
 static struct {
     TFTInput updates[64], buttons[12];
     unsigned count, head, presses;
     bool held;
-    int64_t deadline;
+    int64_t deadline, earliest_release;
+    uint64_t release_frame;
 } input;
 
 static bool enqueue(TFTInput item)
@@ -102,16 +104,23 @@ bool tft_input_next(TFTInput *item)
     pthread_mutex_lock(&lock);
     if (active_generation == generation && state == TFT_VM_RUNNING) {
         int64_t now = qemu_clock_get_ms(QEMU_CLOCK_REALTIME);
-        if (input.presses && now >= input.deadline) {
+        bool redrawn = input.held && now >= input.earliest_release && sequence >= input.release_frame;
+        if (input.presses && (now >= input.deadline || redrawn)) {
             *item = input.buttons[input.head];
             if (input.held) {
                 item->value = 0;
                 input.head = (input.head + 1) % ARRAY_SIZE(input.buttons);
                 --input.presses;
+                input.deadline = now + 250;
+            } else {
+                /* A pending animation may already be drawing the next frame.
+                 * Allow an extra flip in that case. Keys without visible feedback
+                 * still release after a bounded interval. */
+                input.release_frame = sequence + (now - last_flip < 500 ? 2 : 1);
+                input.earliest_release = now + 180;
+                input.deadline = now + 850;
             }
             input.held = !input.held;
-            /* A full redraw can outlast the desktop's 90 ms press under TCI. */
-            input.deadline = now + (input.held ? 850 : 300);
             ready = true;
         } else if (input.count) {
             *item = input.updates[0];
@@ -260,6 +269,7 @@ void tft_display_update(const uint8_t *scanout)
     if (active_generation == generation && (state == TFT_VM_RUNNING || state == TFT_VM_STARTING)) {
         front = back;
         ++sequence;
+        last_flip = qemu_clock_get_ms(QEMU_CLOCK_REALTIME);
         state = TFT_VM_RUNNING;
     }
     pthread_mutex_unlock(&lock);
