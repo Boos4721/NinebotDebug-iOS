@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
-  "revision": "2026-12-14.3",
+  "revision": "2026-12-14.4",
   "appUpdate": {
-    "iosVersionCode": 82,
-    "iosVersionName": "2.9.0",
+    "iosVersionCode": 83,
+    "iosVersionName": "2.9.1",
     "iosMinSupportedVersionCode": 0,
-    "iosReleaseNotes": "新增 QEMU 模拟器，可在「固件 → TFT 仪表 → QEMU 模拟启动」离线预览 TFT 2.5.15，支持原厂加密 BIN、明文 BIN 和已解包的 Out 文件夹。调试台提供 47 秒一键演示、上下选择、确认和返回，可模拟车速、灯光、充电、来电和音乐。优化画面刷新与连续按键响应，横屏全屏时也可操作。模拟无需连接车辆，动态画面仍可能卡顿。",
-    "iosDownloadURL": "https://github.com/Boos4721/NinebotDebug-iOS/releases/download/ios-v2.9.0/NinebotDebug-iOS-unsigned.ipa"
+    "iosReleaseNotes": "TFT 模拟器新增原生 QEMU JIT 加速。打开「固件 → TFT 仪表 → QEMU 模拟启动」，启动后可在顶部查看实际运行模式。默认优先使用 JIT，当前 App 没有 JIT 权限时自动切换到 TCI，仍可离线预览仪表。\n\n优化了无 JIT 时的指令执行和内存访问，减少动态画面卡顿。设备休眠时间不再计入仪表启动超时。若画面仍不流畅，建议关闭「播放开机动画」。",
+    "iosDownloadURL": "https://github.com/Boos4721/NinebotDebug-iOS/releases/download/ios-v2.9.1/NinebotDebug-iOS-unsigned.ipa"
   },
   "firmware": [
     {
