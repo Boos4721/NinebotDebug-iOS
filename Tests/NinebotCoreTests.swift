@@ -420,6 +420,10 @@ final class NinebotCoreTests: XCTestCase {
         let version = try XCTUnwrap(FirmwareAssetCatalog.appBundle.infoDictionary?["CFBundleShortVersionString"] as? String)
         XCTAssertEqual(update.versionName, version)
         XCTAssertEqual(update.versionCode, RemoteUpdateInfo.currentVersionCode)
+        XCTAssertEqual(RemoteUpdateInfo.currentVersion, "\(version) (\(update.versionCode))")
+        XCTAssertEqual(RemoteUpdateInfo.currentVersion, update.displayVersion)
+        XCTAssertEqual(update.releaseIPA, update.downloadURL)
+        XCTAssertFalse(update.updateAvailable)
         let releases = "https://github.com/Boos4721/NinebotDebug-iOS/releases"
         let file = "NinebotDebug-iOS-unsigned.ipa"
         XCTAssertEqual(update.downloadURL?.absoluteString, "\(releases)/download/ios-v\(version)/\(file)")
@@ -683,6 +687,102 @@ final class NinebotCoreTests: XCTestCase {
         let legacy: [String: Any] = ["fd": true, "fdTitle": "legacy", "fdContent": "legacy", "fdContact": "legacy"]
         XCTAssertEqual(RemoteConfigurationService.parse(legacy), RemoteConfigurationService.parse([:]))
         XCTAssertNil(RemoteConfigurationService.parse(legacy).iosUpdate)
+    }
+}
+
+@MainActor
+final class AppUpdateTests: XCTestCase {
+    private func withUpdateService(_ body: (RemoteConfigurationService, UserDefaults) async throws -> Void) async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [FirmwareDownloadURLProtocol.self]
+        let session = URLSession(configuration: configuration)
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer {
+            session.invalidateAndCancel()
+            defaults.removePersistentDomain(forName: suite)
+            FirmwareDownloadURLProtocol.respond(with: [])
+        }
+        try await body(RemoteConfigurationService(session: session, defaults: defaults), defaults)
+    }
+
+    private func manifest(version: String = "9.1.0", build: Int = 999, link: String? = nil) throws -> Data {
+        let url = "https://github.com/Boos4721/NinebotDebug-iOS/releases/download/ios-v\(version)/NinebotDebug-iOS-unsigned.ipa"
+        return try JSONSerialization.data(withJSONObject: ["appUpdate": [
+            "iosVersionName": version, "iosVersionCode": build, "iosDownloadURL": link ?? url
+        ]])
+    }
+
+    func testVersionComparisonAndCurrentBuildLabel() async throws {
+        let installed = try XCTUnwrap(FirmwareAssetCatalog.bundled.configuration.iosUpdate)
+        XCTAssertEqual(installed.displayVersion, RemoteUpdateInfo.currentVersion)
+        XCTAssertEqual(RemoteConfigurationService.State.checked(installed).message, "当前版本已是最新")
+        let older = RemoteUpdateInfo(versionCode: installed.versionCode - 1, versionName: "1.0.0", minimumVersionCode: 0,
+                                     releaseNotes: "", downloadURL: nil)
+        XCTAssertFalse(older.updateAvailable)
+        XCTAssertFalse(RemoteConfigurationService.State.checked(older).message.contains("已是最新"))
+        XCTAssertEqual(RemoteConfigurationService.State.checked(older).ipaURL, FirmwareAssetCatalog.ipaURL)
+    }
+
+    func testMissingUpdateUsesMirrorAndPinsDownloadToRelease() async throws {
+        try await withUpdateService { service, _ in
+            FirmwareDownloadURLProtocol.respond(with: [.success((200, Data("{}".utf8))), .success((200, try manifest()))])
+            await service.refresh()
+            let info = try XCTUnwrap(service.state.update)
+            XCTAssertEqual(service.state, .checked(info))
+            XCTAssertTrue(info.updateAvailable)
+            XCTAssertTrue(service.state.message.contains("9.1.0 (999)"))
+            XCTAssertEqual(service.state.ipaURL, info.downloadURL)
+            XCTAssertEqual(FirmwareDownloadURLProtocol.requestedHosts, ["github.com", "gh-proxy.com"])
+        }
+    }
+
+    func testFailureAndExpiredCacheCannotReportLatest() async throws {
+        try await withUpdateService { service, defaults in
+            let data = try manifest(version: RemoteUpdateInfo.currentVersionName, build: RemoteUpdateInfo.currentVersionCode)
+            FirmwareDownloadURLProtocol.respond(with: [.success((200, data))])
+            await service.refresh()
+            let info = try XCTUnwrap(service.state.update)
+            XCTAssertEqual(service.state, .checked(info))
+            XCTAssertEqual(FirmwareDownloadURLProtocol.requestedHosts, ["github.com"])
+            FirmwareDownloadURLProtocol.respond(with: [.failure(URLError(.notConnectedToInternet)), .success((503, data))])
+            await service.refresh()
+            XCTAssertEqual(service.state, .cached(info))
+            XCTAssertFalse(service.state.message.contains("已是最新"))
+            defaults.set(Date().addingTimeInterval(-8 * 86400).timeIntervalSince1970, forKey: "ninebot.remote-config.saved-at.v1")
+            await service.refresh()
+            XCTAssertEqual(service.state, .failed)
+            XCTAssertNil(service.state.update)
+        }
+    }
+
+    func testInvalidLinkAndStaleMirrorCannotReplaceNewerCache() async throws {
+        try await withUpdateService { service, _ in
+            FirmwareDownloadURLProtocol.respond(with: [.success((200, try manifest()))])
+            await service.refresh()
+            let info = try XCTUnwrap(service.state.update)
+            FirmwareDownloadURLProtocol.respond(with: [
+                .success((200, try manifest(link: "https://example.invalid/other.ipa"))),
+                .success((200, try manifest(version: "9.0.0", build: 998)))
+            ])
+            await service.refresh()
+            XCTAssertEqual(service.state, .cached(info))
+            XCTAssertEqual(service.state.ipaURL, FirmwareAssetCatalog.ipaURL)
+        }
+    }
+
+    func testInvalidMetadataAndCancelledCheck() async throws {
+        try await withUpdateService { service, _ in
+            FirmwareDownloadURLProtocol.respond(with: [.failure(URLError(.cancelled)), .success((200, try manifest()))])
+            await service.refresh()
+            XCTAssertEqual(service.state, .idle)
+            XCTAssertEqual(FirmwareDownloadURLProtocol.requestedHosts, ["github.com"])
+            FirmwareDownloadURLProtocol.respond(with: [
+                .success((200, try manifest(version: ""))), .success((200, try manifest(build: 0)))
+            ])
+            await service.refresh()
+            XCTAssertEqual(service.state, .failed)
+        }
     }
 }
 

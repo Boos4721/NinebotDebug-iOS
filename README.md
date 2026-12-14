@@ -14,6 +14,8 @@
 
 已安装的用户可在「控制与设置 → 应用更新」检查版本。需要旧版时，在[历史版本](https://github.com/Boos4721/NinebotDebug-iOS/releases?q=ios-v)中选择 `ios-v` 开头的标签，展开 **Assets** 下载 `.ipa`。`upstream-` 开头的条目是同步的上游资源。
 
+源码版的「应用更新」会显示本机版本号和构建号，读取正式发布页的 `ios-update.json` 并按构建号比较。检查失败时会标明缓存或提示重试。2.9.1 及更早版本仍从固件清单检查更新。
+
 <details>
 <summary>下载较慢、拿到旧包或想核对文件？</summary>
 

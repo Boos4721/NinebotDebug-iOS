@@ -18,6 +18,7 @@ jobs:
         run: |
           python3 -m unittest discover -s Tests -p 'test_*.py' -v
           test "$GITHUB_REF_NAME" = "ios-v$(plutil -extract CFBundleShortVersionString raw Info.plist)"
+          jq -e '{appUpdate}' package_firmware.json > "$RUNNER_TEMP/ios-update.json"
       - name: Build unsigned iOS IPA
         run: Scripts/package-unsigned-ipa.sh "$RUNNER_TEMP/NinebotDebug-iOS-unsigned.ipa"
       - name: Package corresponding sources
@@ -49,6 +50,7 @@ jobs:
           gh release create "$GITHUB_REF_NAME" \
             "$RUNNER_TEMP/NinebotDebug-iOS-unsigned.ipa" \
             "$RUNNER_TEMP/NinebotDebug-iOS-unsigned.ipa.sha256" \
+            "$RUNNER_TEMP/ios-update.json" \
             "$RUNNER_TEMP/NinebotDebug-iOS-source.tar.gz" \
             "$RUNNER_TEMP/firmware-assets.sha256" \
             --title "NinebotDebug iOS ${GITHUB_REF_NAME#ios-v}" \
