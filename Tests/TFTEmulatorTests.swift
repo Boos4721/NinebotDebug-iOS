@@ -227,7 +227,9 @@ final class TFTEmulatorTests: XCTestCase {
             attachment.lifetime = .keepAlways
             add(attachment)
             attachPage(page.view, name: "Page" + (suffix.isEmpty ? "_theme" : suffix))
-            if suffix == "_stock" { try await exerciseDashboard(emulator, page: page.view, initial: screen) }
+            if suffix == "_stock" {
+                try await exerciseDashboard(emulator, page: page.view, initial: screen)
+            }
             await withCheckedContinuation { continuation in
                 root.dismiss(animated: false) { continuation.resume() }
             }
@@ -278,9 +280,8 @@ final class TFTEmulatorTests: XCTestCase {
         let speed = try await waitForChange(dial, from: initial, settle: true)
         attachPage(page, name: "Page_61")
         controls.setSpeed(100)
-        let fullSpeed = try await waitForChange(dial, from: speed, settle: true)
+        _ = try await waitForChange(dial, from: speed, settle: true)
         attachPage(page, name: "Page_100")
-        try await attachFullscreen(emulator)
         controls.setClock(minutes: 23 * 60 + 59)
         controls.runDemo()
         for beat in [5.0, 15, 21, 28, 36] {
@@ -342,14 +343,22 @@ final class TFTEmulatorTests: XCTestCase {
     }
 
     @MainActor
-    private func attachFullscreen(_ emulator: TFTEmulator) async throws {
+    func testFullscreenLayoutsAtWideAndCompactHeights() async throws {
         let window = try makeTestWindow()
         defer { window.isHidden = true }
         let root = try XCTUnwrap(window.rootViewController)
-        let host = UIHostingController(rootView: TFTFullscreen(controls: emulator.controls, display: emulator.display, close: {}))
+        let controls = TFTControls { _ in true }
+        controls.connect()
+        let display = TFTDisplay()
+        let host = UIHostingController(rootView: TFTFullscreen(controls: controls, display: display, close: {}))
         root.addChild(host)
         root.view.addSubview(host.view)
         host.didMove(toParent: root)
+        defer {
+            host.willMove(toParent: nil)
+            host.view.removeFromSuperview()
+            host.removeFromParent()
+        }
         for (layout, height) in [("wide", 700), ("compact", 480)] {
             host.view.frame = CGRect(x: 0, y: 60, width: 320, height: height)
             host.view.layoutIfNeeded()
