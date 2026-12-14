@@ -7,6 +7,7 @@ enum NinebotModelProfile: String, CaseIterable, Identifiable {
     case fz330 = "FZ330"
     case fz3110 = "Fz3 110"
     case mmax2 = "Mmax2 110P"
+    case mmax110Mk2 = "MMax110MK2"
     case mzmix25 = "MZ MIX 25"
     case mzmax2025 = "MzMAX 2025"
     case f2z = "F2z 110"
@@ -25,6 +26,7 @@ enum NinebotModelProfile: String, CaseIterable, Identifiable {
         case "FZ330": return .fz330
         case "Fz3 110": return .fz3110
         case "Mmax2 110P": return .mmax2
+        case "MMax110MK2": return .mmax110Mk2
         case "MZ MIX 25": return .mzmix25
         case "MzMAX 2025": return .mzmax2025
         case "F2z 110": return .f2z

@@ -1,0 +1,30 @@
+{
+  "repository": "EVWD1337/NinebotDebug",
+  "directory": "app/src/main/assets",
+  "assets": [
+    {
+      "fileName": "DIS_v601_v4_Lighting_BLE_v13_SingleColorFix_blueEncrypt.bin",
+      "displayName": "MZMIX2024 灯效 v13 · 单色修复",
+      "kind": "dis",
+      "profiles": [
+        "MZMIX2024"
+      ],
+      "size": 392968,
+      "sha256": "58ff2b11bd4efca6be15529f1f828cbf10e952f47a1343f65156444c5ab32dbb",
+      "encrypted": true,
+      "note": "同步自 EVWD1337/NinebotDebug 主线 v2.8.8；上游标注为灯效 v13。"
+    },
+    {
+      "fileName": "MMAX110_MK2_stock.bin",
+      "displayName": "MMAX110 Mk2 原厂恢复",
+      "kind": "dis",
+      "profiles": [
+        "MMax110MK2"
+      ],
+      "size": 434656,
+      "sha256": "ebfda3f868fcdd394e24c63cf28a8d69da78b1d9cd8ca5d5e1b7e5a50c9cbb86",
+      "encrypted": false,
+      "note": "同步自 EVWD1337/NinebotDebug 主线 v2.8.8；适用于 2VDA，实车写入前请先核对型号。"
+    }
+  ]
+}

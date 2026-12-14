@@ -47,6 +47,13 @@ commercial assets and unrelated firmware are not included. Users remain
 responsible for obtaining and using any additional firmware only where they
 have the necessary rights and authorization.
 
+The MZMIX2024 lighting v13 package and the MMAX110 Mk2 stock package were
+synchronized from `EVWD1337/NinebotDebug` mainline commit
+`551612ff9b7e82ee999178cb5ca1f33b35423759` on December 14, 2026. Their sizes
+and SHA-256 values are recorded in `package_firmware.json`; the MMAX110 package
+is mapped to the `2VDA` model prefix and is not a generic replacement for
+other display boards.
+
 ## Protocol implementation
 
 The Bluetooth and firmware container implementations are provided for

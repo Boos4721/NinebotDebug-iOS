@@ -1,0 +1,50 @@
+name: Sync Upstream Mainline Firmware
+
+on:
+  schedule:
+    - cron: '47 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Upstream branch, tag, or commit to verify
+        required: false
+        default: main
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-upstream-firmware
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test firmware synchronization
+        run: python3 -m unittest discover -s Tests -p 'test_*.py' -v
+      - name: Verify and synchronize reviewed mainline firmware
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTREAM_REPOSITORY: EVWD1337/NinebotDebug
+          UPSTREAM_REF: ${{ inputs.ref || 'main' }}
+        run: python3 Scripts/sync-upstream-firmware.py --ref "$UPSTREAM_REF"
+      - name: Commit synchronized firmware
+        run: |
+          if git diff --quiet -- FirmwareAssets package_firmware.json; then
+            echo 'No upstream firmware changes.'
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add FirmwareAssets package_firmware.json
+          git commit -m 'chore(firmware): sync upstream NinebotDebug mainline'
+          git push origin HEAD:main

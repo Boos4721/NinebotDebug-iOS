@@ -14,9 +14,10 @@ class FirmwareAssetsTests(unittest.TestCase):
         entries = manifest['firmware']
         names = [entry['fileName'] for entry in entries]
         self.assertEqual(manifest['schemaVersion'], 1)
-        self.assertEqual(len(entries), 41)
         self.assertEqual(len(set(names)), len(names))
         self.assertEqual(set(names), {path.name for path in (ROOT / 'FirmwareAssets').glob('*.bin')})
+        self.assertIn('DIS_v601_v4_Lighting_BLE_v13_SingleColorFix_blueEncrypt.bin', names)
+        self.assertIn('MMAX110_MK2_stock.bin', names)
         for entry in entries:
             with self.subTest(name=entry['fileName']):
                 path = PurePosixPath(entry['path'])

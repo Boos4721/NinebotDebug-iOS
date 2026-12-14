@@ -47,6 +47,7 @@ enum NinebotModelCatalog {
         case "4LDA", "4LDB", "36DC": return code == "36DC" ? "FZ330" : "MZ3 30"
         case "2PDE": return "MZ MIX 25"
         case "1RDA", "1RDF": return "Mmax2 110P"
+        case "2VDA": return "MMax110MK2"
         case "0WDA": return "MZMIX2024"
         case "2PDA": return nil // Shared prefix; ask the rider to choose the correct board profile.
         case "0KDK": return "F2z 110 Max"

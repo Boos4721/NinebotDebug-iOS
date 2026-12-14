@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
-  "revision": "2026-12-14.4",
+  "revision": "upstream-main-551612ff9b7e",
   "appUpdate": {
-    "iosVersionCode": 83,
-    "iosVersionName": "2.9.1",
+    "iosVersionCode": 84,
+    "iosVersionName": "2.9.2",
     "iosMinSupportedVersionCode": 0,
-    "iosReleaseNotes": "TFT 模拟器新增原生 QEMU JIT 加速。打开「固件 → TFT 仪表 → QEMU 模拟启动」，启动后可在顶部查看实际运行模式。默认优先使用 JIT，当前 App 没有 JIT 权限时自动切换到 TCI，仍可离线预览仪表。\n\n优化了无 JIT 时的指令执行和内存访问，减少动态画面卡顿。设备休眠时间不再计入仪表启动超时。若画面仍不流畅，建议关闭「播放开机动画」。",
-    "iosDownloadURL": "https://github.com/Boos4721/NinebotDebug-iOS/releases/download/ios-v2.9.1/NinebotDebug-iOS-unsigned.ipa"
+    "iosReleaseNotes": "同步 EVWD1337/NinebotDebug 主线固件：新增 MZMIX2024 灯效 v13 单色修复，以及 MMAX110 Mk2（2VDA）原厂恢复包；所有新增 BIN 均经过大小和 SHA-256 校验。\n\n新增固件缓存管理，可查看大小、哈希和更新时间，离线加载、导出或删除下载/导入的 BIN。车辆页增加 BFG 电量、电池容量和显示电压的只读诊断，并显示当前 App 版本与构建号，修复应用更新版本和 IPA 链接判断。\n\nTFT 模拟器保留原生 QEMU JIT 与无 JIT 的 TCI 回退，顶部会显示实际执行模式。",
+    "iosDownloadURL": "https://github.com/Boos4721/NinebotDebug-iOS/releases/download/ios-v2.9.2/NinebotDebug-iOS-unsigned.ipa"
   },
   "firmware": [
     {
@@ -129,6 +129,19 @@
       "size": 392968,
       "sha256": "7478532c51c43a8bd57964f1f51de03bf58fbbbdc72ef06936a63b15ad061f46",
       "encrypted": true
+    },
+    {
+      "fileName": "DIS_v601_v4_Lighting_BLE_v13_SingleColorFix_blueEncrypt.bin",
+      "displayName": "MZMIX2024 灯效 v13 · 单色修复",
+      "kind": "dis",
+      "profiles": [
+        "MZMIX2024"
+      ],
+      "path": "FirmwareAssets/DIS_v601_v4_Lighting_BLE_v13_SingleColorFix_blueEncrypt.bin",
+      "size": 392968,
+      "sha256": "58ff2b11bd4efca6be15529f1f828cbf10e952f47a1343f65156444c5ab32dbb",
+      "encrypted": true,
+      "note": "同步自 EVWD1337/NinebotDebug 主线 v2.8.8；上游标注为灯效 v13。"
     },
     {
       "fileName": "DIS_v601_v4_Lighting_BLE_v7_blueEncrypt.bin",
@@ -298,6 +311,19 @@
       "size": 412776,
       "sha256": "6517df9504977b51fd071415f57978ce337fef766abdae7f0cdf4d25277c25d4",
       "encrypted": false
+    },
+    {
+      "fileName": "MMAX110_MK2_stock.bin",
+      "displayName": "MMAX110 Mk2 原厂恢复",
+      "kind": "dis",
+      "profiles": [
+        "MMax110MK2"
+      ],
+      "path": "FirmwareAssets/MMAX110_MK2_stock.bin",
+      "size": 434656,
+      "sha256": "ebfda3f868fcdd394e24c63cf28a8d69da78b1d9cd8ca5d5e1b7e5a50c9cbb86",
+      "encrypted": false,
+      "note": "同步自 EVWD1337/NinebotDebug 主线 v2.8.8；适用于 2VDA，实车写入前请先核对型号。"
     },
     {
       "fileName": "MMAX2_110P_speed.bin",

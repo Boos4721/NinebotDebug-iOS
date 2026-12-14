@@ -466,6 +466,12 @@ final class NinebotCoreTests: XCTestCase {
         XCTAssertNil(NinebotModelProfile.suggested(for: "2PDA1234567890"))
     }
 
+    func testMmax110Mk2UsesItsDedicatedStockFirmware() {
+        XCTAssertEqual(NinebotModelCatalog.displayName("2VDA1234567890"), "MMAX110 Mk2")
+        XCTAssertEqual(NinebotModelProfile.suggested(for: "2VDA1234567890"), .mmax110Mk2)
+        XCTAssertEqual(NinebotModelProfile.mmax110Mk2.disFirmware, ["MMAX110_MK2_stock.bin"])
+    }
+
     func testGenericTFTProfileIncludesXiaomiTheme() {
         XCTAssertTrue(NinebotModelProfile.genericTFT.disFirmware.isEmpty)
         XCTAssertEqual(Set(NinebotModelProfile.genericTFT.tftFirmware), [
@@ -480,7 +486,7 @@ final class NinebotCoreTests: XCTestCase {
 
     func testFirmwareCatalogHasUniqueNamesAndValidReleaseMetadata() throws {
         XCTAssertEqual(Set(FirmwareAssetCatalog.all.map(\.fileName)).count, FirmwareAssetCatalog.all.count)
-        XCTAssertEqual(FirmwareAssetCatalog.all.count, 41)
+        XCTAssertGreaterThanOrEqual(FirmwareAssetCatalog.all.count, 43)
         for firmware in FirmwareAssetCatalog.all {
             XCTAssertEqual(firmware.sha256.count, 64, firmware.fileName)
             XCTAssertTrue(firmware.sha256.allSatisfy(\.isHexDigit), firmware.fileName)

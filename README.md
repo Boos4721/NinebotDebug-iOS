@@ -111,4 +111,4 @@ Scripts/package-ios-source.sh
 
 推送分支会触发[构建和测试](.github/workflows/ios-build.yml)。发布时同步更新 `Info.plist` 与 [package_firmware.json](package_firmware.json) 的版本和说明，再推送 `ios-v` 加版本号的标签，由[发布流程](.github/workflows/ios-release.yml)生成 IPA、校验文件及对应源码包。
 
-本项目用 SwiftUI 和 CoreBluetooth 移植自 [EVWD1337/NinebotDebug](https://github.com/EVWD1337/NinebotDebug)，车型与固件初始基线为 `d5161aa`。[同步任务](.github/workflows/sync-upstream-releases.yml)每六小时检查一次上游发布。详见[许可证](LICENSE)和[第三方声明](THIRD_PARTY_NOTICES.md)。
+本项目用 SwiftUI 和 CoreBluetooth 移植自 [EVWD1337/NinebotDebug](https://github.com/EVWD1337/NinebotDebug)，车型与固件初始基线为 `d5161aa`。[Release 同步任务](.github/workflows/sync-upstream-releases.yml)每六小时镜像上游发布，[主线固件同步任务](.github/workflows/sync-upstream-firmware.yml)每六小时校验并同步上游 `app/src/main/assets` 中经过审核的 BIN。发现上游新增但尚未登记的 BIN 时，任务会停止并提示补充型号、哈希和加密状态，不会自动把未知固件放进发布包。详见[许可证](LICENSE)和[第三方声明](THIRD_PARTY_NOTICES.md)。

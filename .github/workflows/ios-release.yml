@@ -28,7 +28,8 @@ jobs:
           IPA_PATH="$RUNNER_TEMP/NinebotDebug-iOS-unsigned.ipa"
           CHECKSUM_PATH="$RUNNER_TEMP/NinebotDebug-iOS-unsigned.ipa.sha256"
           ASSET_COUNT=$(find FirmwareAssets -maxdepth 1 -type f -name '*.bin' | wc -l | tr -d '[:space:]')
-          test "$ASSET_COUNT" = 41
+          MANIFEST_COUNT=$(jq -er '.firmware | length' package_firmware.json)
+          test "$ASSET_COUNT" = "$MANIFEST_COUNT"
           shasum -a 256 "$IPA_PATH" | awk '{print $1 "  NinebotDebug-iOS-unsigned.ipa"}' > "$CHECKSUM_PATH"
           (cd FirmwareAssets && shasum -a 256 *.bin) > "$RUNNER_TEMP/firmware-assets.sha256"
       - name: Publish GitHub Release
