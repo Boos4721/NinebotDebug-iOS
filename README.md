@@ -10,7 +10,7 @@
 
 1. 在 iPhone 或 iPad 上点击 **下载最新版 IPA**，将 `NinebotDebug-iOS-unsigned.ipa` 保存到「文件」App。
 2. 在已配置的 AltStore 或 SideStore 中选择该 IPA，用自己的 Apple 账户签名并安装。
-3. 打开 NinebotDebug，允许蓝牙访问。在「车辆」页连接仪表，等待读取身份完成后再选择配对方式。
+3. 只想预览仪表时，直接进入[固件页的 QEMU 模拟器](#用-qemu-预览-tft)。要连接实车，请允许蓝牙访问，在「车辆」页连接仪表，等待读取身份完成后再选择配对方式。
 
 已安装的用户可在「控制与设置 → 应用更新」检查版本。需要旧版时，在[历史版本](https://github.com/Boos4721/NinebotDebug-iOS/releases?q=ios-v)中选择 `ios-v` 开头的标签，展开 **Assets** 下载 `.ipa`。`upstream-` 开头的条目是同步的上游资源。
 
@@ -43,7 +43,7 @@ shasum -a 256 -c NinebotDebug-iOS-unsigned.ipa.sha256
 
 ## 用 QEMU 预览 TFT
 
-打开 **固件 → TFT 仪表 → QEMU 模拟启动**，选好来源后点「启动模拟」。无需配对或连接车辆。此功能已在源码中集成，`ios-v2.8.9` 的 IPA 尚未包含模拟器。
+**从 2.9.0 起**，IPA 内置 QEMU 模拟器。打开 **固件 → TFT 仪表 → QEMU 模拟启动**，选好来源后点「启动模拟」。无需配对或连接车辆，也无需开启 JIT。
 
 | 手头的文件 | 如何启动 |
 | --- | --- |

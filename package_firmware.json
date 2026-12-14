@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
-  "revision": "2026-12-14.2",
+  "revision": "2026-12-14.3",
   "appUpdate": {
-    "iosVersionCode": 81,
-    "iosVersionName": "2.8.9",
+    "iosVersionCode": 82,
+    "iosVersionName": "2.9.0",
     "iosMinSupportedVersionCode": 0,
-    "iosReleaseNotes": "修复临时配对时连续收到蓝牙回包可能引起的闪退，避免重复点击发起多次配对。新增 IPA 直链和备用下载入口。",
-    "iosDownloadURL": "https://github.com/Boos4721/NinebotDebug-iOS/releases/download/ios-v2.8.9/NinebotDebug-iOS-unsigned.ipa"
+    "iosReleaseNotes": "新增 QEMU 模拟器，可在「固件 → TFT 仪表 → QEMU 模拟启动」离线预览 TFT 2.5.15，支持原厂加密 BIN、明文 BIN 和已解包的 Out 文件夹。调试台提供 47 秒一键演示、上下选择、确认和返回，可模拟车速、灯光、充电、来电和音乐。优化画面刷新与连续按键响应，横屏全屏时也可操作。模拟无需连接车辆，动态画面仍可能卡顿。",
+    "iosDownloadURL": "https://github.com/Boos4721/NinebotDebug-iOS/releases/download/ios-v2.9.0/NinebotDebug-iOS-unsigned.ipa"
   },
   "firmware": [
     {
