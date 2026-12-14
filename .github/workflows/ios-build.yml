@@ -24,8 +24,6 @@ jobs:
       - uses: ./.github/actions/setup-tft
       - name: Build iOS simulator app
         run: xcodebuild -project NinebotDebug.xcodeproj -scheme NinebotDebug -sdk iphonesimulator -configuration Debug -derivedDataPath "$RUNNER_TEMP/NinebotDerivedData" CODE_SIGNING_ALLOWED=NO build
-      - name: Run unit tests
-        run: xcodebuild -project NinebotDebug.xcodeproj -scheme NinebotDebug -destination 'platform=iOS Simulator,name=iPhone 17,OS=latest' -derivedDataPath "$RUNNER_TEMP/NinebotDerivedData" -parallel-testing-enabled NO -enableCodeCoverage NO CODE_SIGNING_ALLOWED=NO test
       - name: Package simulator and corresponding sources
         run: |
           APP="$RUNNER_TEMP/NinebotDerivedData/Build/Products/Debug-iphonesimulator/NinebotDebug.app"
@@ -41,3 +39,11 @@ jobs:
             ${{ runner.temp }}/NinebotDebug-simulator.zip
             ${{ runner.temp }}/NinebotDebug-iOS-source.tar.gz
           if-no-files-found: error
+
+  test:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-tft
+      - name: Run tests on native Apple Silicon simulator
+        run: xcodebuild -project NinebotDebug.xcodeproj -scheme NinebotDebug -destination 'platform=iOS Simulator,name=iPhone 17,OS=latest,arch=arm64' -derivedDataPath "$RUNNER_TEMP/NinebotTestDerivedData" -parallel-testing-enabled NO -enableCodeCoverage NO CODE_SIGNING_ALLOWED=NO test

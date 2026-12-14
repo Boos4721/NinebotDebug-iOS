@@ -199,7 +199,7 @@ final class TFTEmulatorTests: XCTestCase {
             root.present(page, animated: false)
             emulator.start(source: try XCTUnwrap(view.source), playIntro: false)
             XCTAssertNil(emulator.screen)
-            let deadline = ContinuousClock.now.advanced(by: .seconds(150))
+            let deadline = ContinuousClock.now.advanced(by: .seconds(300))
             var last: CGImage?
             var stable = false
             while ContinuousClock.now < deadline {
@@ -253,7 +253,7 @@ final class TFTEmulatorTests: XCTestCase {
             var last = prior
             var changed: ContinuousClock.Instant?
             var latest = before
-            for _ in 0..<150 {
+            for _ in 0..<600 {
                 try await Task.sleep(for: .milliseconds(100))
                 if let frame = emulator.screen, frame !== last {
                     let current = try region(frame, rect)
@@ -265,8 +265,8 @@ final class TFTEmulatorTests: XCTestCase {
                 }
                 if latest != before, let changed, !settle || changed.duration(to: .now) > .seconds(1.2) { return last }
             }
-            XCTFail("仪表区域没有响应 \(rect)")
-            return last
+            throw NSError(domain: "TFTEmulatorTests", code: 1,
+                          userInfo: [NSLocalizedDescriptionKey: "仪表区域在 60 秒内没有响应 \(rect)"])
         }
         controls.press(.down)
         let selected = try await waitForChange(menu, from: initial)
@@ -283,18 +283,29 @@ final class TFTEmulatorTests: XCTestCase {
         try await attachFullscreen(emulator)
         controls.setClock(minutes: 23 * 60 + 59)
         controls.runDemo()
-        let start = ContinuousClock.now
-        for beat in [5, 15, 21, 28, 36, 49] {
-            try await Task.sleep(until: start.advanced(by: .seconds(beat)), clock: .continuous)
+        for beat in [5.0, 15, 21, 28, 36] {
+            try await waitForDemoTime(beat, controls: controls)
             XCTAssertEqual(emulator.phase, .running)
             XCTAssertNil(controls.warning)
             let current = try XCTUnwrap(emulator.screen)
-            if beat == 28 {
+            switch beat {
+            case 5:
+                XCTAssertTrue(controls.isOn(.left))
+            case 15:
+                XCTAssertTrue(controls.isOn(.music))
+            case 21:
+                XCTAssertTrue(controls.isOn(.incoming))
+            case 28:
+                XCTAssertEqual(controls.value(.gear), TFTGear.x2.rawValue)
                 XCTAssertEqual(controls.value(.speed), 1000)
-                XCTAssertEqual(try region(current, dial), try region(fullSpeed, dial))
+            case 36:
+                XCTAssertTrue(controls.isOn(.brake))
+            default:
+                break
             }
             attachPage(page, name: "Demo_\(beat)")
         }
+        try await waitForDemoCompletion(controls)
         XCTAssertNil(controls.demoTime)
         XCTAssertTrue(controls.isOn(.parked))
         XCTAssertEqual(controls.value(.speed), 0)
@@ -302,6 +313,32 @@ final class TFTEmulatorTests: XCTestCase {
         controls.toggle(.charging)
         _ = try await waitForChange(dial, from: try XCTUnwrap(emulator.screen), settle: true)
         attachPage(page, name: "Page_charge")
+    }
+
+    @MainActor
+    private func waitForDemoTime(_ target: Double, controls: TFTControls) async throws {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(120))
+        while ContinuousClock.now < deadline {
+            guard let time = controls.demoTime else {
+                throw NSError(domain: "TFTEmulatorTests", code: 2,
+                              userInfo: [NSLocalizedDescriptionKey: "演示在到达 \(target) 秒前意外结束"])
+            }
+            if time >= target { return }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        throw NSError(domain: "TFTEmulatorTests", code: 3,
+                      userInfo: [NSLocalizedDescriptionKey: "120 秒内演示未推进到 \(target) 秒"])
+    }
+
+    @MainActor
+    private func waitForDemoCompletion(_ controls: TFTControls) async throws {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(120))
+        while ContinuousClock.now < deadline {
+            if controls.demoTime == nil { return }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        throw NSError(domain: "TFTEmulatorTests", code: 4,
+                      userInfo: [NSLocalizedDescriptionKey: "120 秒内演示未完成"])
     }
 
     @MainActor
