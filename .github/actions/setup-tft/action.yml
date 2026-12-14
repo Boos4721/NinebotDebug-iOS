@@ -12,7 +12,9 @@ runs:
         # Installing Meson via Homebrew also tries to rebuild and relink the runner's Python.
         tools="$RUNNER_TEMP/tft-tools"
         python3 -m venv "$tools"
-        "$tools/bin/python" -m pip install --only-binary=:all: meson==1.12.1 ninja==1.13.0
+        # QEMU's offline configure inherits these build dependencies from the Python 3.12 venv.
+        "$tools/bin/python" -m pip install --only-binary=:all: \
+          meson==1.12.1 ninja==1.13.0 setuptools==80.9.0 wheel==0.45.1
         echo "$tools/bin" >> "$GITHUB_PATH"
         echo "TFT_TOOLS_BIN=$tools/bin" >> "$GITHUB_ENV"
         command -v cmake >/dev/null || brew install cmake
