@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
 """Synchronize reviewed BIN files from the NinebotDebug mainline.
 
-The upstream Android project contains more firmware files than this iOS port
-has model metadata for.  The mapping in ``upstream-firmware.json`` is therefore
-an explicit review boundary: known files are downloaded and verified, while a
-new upstream BIN stops the job with an actionable error instead of being
-silently published with guessed metadata.
+The iOS manifest pins existing files. ``upstream-firmware.json`` approves
+additions and replacements. Resolve the branch once, then verify the entire
+upstream directory before installing any changes.
 
 The script uses ``gh api`` so the same code works locally and in GitHub Actions.
 ``GH_TOKEN`` is picked up by the GitHub CLI when the workflow runs.
@@ -20,6 +18,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 from urllib.parse import quote
 
@@ -36,7 +35,7 @@ def repository_name(value: str) -> str:
 
 
 def safe_filename(value: str) -> str:
-    if not SAFE_FILENAME.fullmatch(value):
+    if not isinstance(value, str) or len(value) > 200 or not SAFE_FILENAME.fullmatch(value):
         raise ValueError(f"Unsafe firmware filename: {value!r}")
     return value
 
@@ -58,11 +57,21 @@ def load_config(path: Path = DEFAULT_CONFIG) -> dict:
         names.add(name)
         if asset.get("kind") not in ("dis", "tft"):
             raise ValueError(f"Invalid firmware kind for {name}")
-        if not asset.get("profiles"):
+        display_name = asset.get("displayName")
+        if not isinstance(display_name, str) or not display_name.strip() or len(display_name) > 200:
+            raise ValueError(f"Invalid display name for {name}")
+        profiles = asset.get("profiles")
+        if (not isinstance(profiles, list) or not 1 <= len(profiles) <= 64 or
+                not all(isinstance(p, str) and p.strip() and len(p) <= 80 for p in profiles)):
             raise ValueError(f"Missing model profile for {name}")
+        if not isinstance(asset.get("encrypted"), bool):
+            raise ValueError(f"Invalid encryption flag for {name}")
+        note = asset.get("note", "")
+        if not isinstance(note, str) or len(note) > 2000:
+            raise ValueError(f"Invalid note for {name}")
         if not re.fullmatch(r"[0-9a-f]{64}", asset.get("sha256", "")):
             raise ValueError(f"Invalid SHA-256 for {name}")
-        if int(asset.get("size", 0)) <= 0:
+        if type(asset.get("size")) is not int or not 0 < asset["size"] <= 64 * 1024 * 1024:
             raise ValueError(f"Invalid size for {name}")
     return config
 
@@ -73,16 +82,24 @@ def api_json(repository: str, endpoint: str) -> object:
     return json.loads(result.stdout)
 
 
-def upstream_binary_names(repository: str, directory: str, ref: str) -> set[str]:
+def upstream_blobs(repository: str, directory: str, ref: str) -> dict[str, str]:
     endpoint = f"contents/{directory}?ref={quote(ref, safe='')}"
     listing = api_json(repository, endpoint)
     if not isinstance(listing, list):
         raise ValueError("Upstream assets endpoint did not return a directory listing")
-    return {
-        safe_filename(item["name"])
+    blobs = {
+        safe_filename(item["name"]): item["sha"]
         for item in listing
-        if item.get("type") == "file" and item.get("name", "").endswith(".bin")
+        if item.get("type") == "file" and item.get("name", "").lower().endswith(".bin")
     }
+    if not blobs or not all(re.fullmatch(r"[0-9a-f]{40}", sha) for sha in blobs.values()):
+        raise ValueError("Upstream did not return valid firmware blob IDs")
+    return blobs
+
+
+def blob_id(payload: bytes) -> str:
+    # GitHub's contents API identifies Git blobs. The manifest SHA-256 remains mandatory.
+    return hashlib.sha1(f"blob {len(payload)}\0".encode() + payload).hexdigest()
 
 
 def upstream_commit(repository: str, ref: str) -> str:
@@ -120,9 +137,9 @@ def manifest_entry(asset: dict) -> dict:
         "kind": asset["kind"],
         "profiles": asset["profiles"],
         "path": f"FirmwareAssets/{asset['fileName']}",
-        "size": int(asset["size"]),
+        "size": asset["size"],
         "sha256": asset["sha256"],
-        "encrypted": bool(asset["encrypted"]),
+        "encrypted": asset["encrypted"],
     }
     if asset.get("note"):
         entry["note"] = asset["note"]
@@ -134,6 +151,8 @@ def replace_manifest_entries(manifest: dict, assets: list[dict]) -> bool:
     if not isinstance(entries, list):
         raise ValueError("package_firmware.json has no firmware array")
     indexes = {entry.get("fileName"): index for index, entry in enumerate(entries)}
+    if len(indexes) != len(entries):
+        raise ValueError("Duplicate firmware names in package_firmware.json")
     changed = False
     for asset in assets:
         replacement = manifest_entry(asset)
@@ -148,24 +167,11 @@ def replace_manifest_entries(manifest: dict, assets: list[dict]) -> bool:
     return changed
 
 
-def write_json(path: Path, value: dict) -> None:
-    temporary = tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent,
-                                            prefix=f".{path.name}.", delete=False)
-    try:
-        with temporary:
-            json.dump(value, temporary, ensure_ascii=False, indent=2)
-            temporary.write("\n")
-        os.replace(temporary.name, path)
-    except Exception:
-        try:
-            os.unlink(temporary.name)
-        except FileNotFoundError:
-            pass
-        raise
-
-
-def unknown_upstream_assets(upstream_names: set[str], local_names: set[str]) -> list[str]:
-    return sorted(upstream_names - local_names)
+def manifest_bytes(manifest: dict) -> bytes:
+    data = (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode()
+    if len(data) > 1024 * 1024 or len(manifest["firmware"]) > 512:
+        raise ValueError("Firmware manifest exceeds the iOS client's limits")
+    return data
 
 
 def sync(*, root: Path = ROOT, config_path: Path = DEFAULT_CONFIG, ref: str = "main",
@@ -174,9 +180,13 @@ def sync(*, root: Path = ROOT, config_path: Path = DEFAULT_CONFIG, ref: str = "m
     repository = repository_name(repository or os.environ.get("UPSTREAM_REPOSITORY", config["repository"]))
     directory = config["directory"]
     assets = config["assets"]
-    upstream_names = upstream_binary_names(repository, directory, ref)
-    local_names = {path.name for path in (root / "FirmwareAssets").glob("*.bin")}
-    unknown = unknown_upstream_assets(upstream_names, local_names)
+    manifest_path = root / "package_firmware.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest_changed = replace_manifest_entries(manifest, assets)
+    reviewed = {entry["fileName"]: entry for entry in manifest["firmware"]}
+    commit = upstream_commit(repository, ref)
+    blobs = upstream_blobs(repository, directory, commit)
+    unknown = sorted(blobs.keys() - reviewed.keys())
     if unknown:
         names = "\n".join(f"  - {name}" for name in unknown)
         raise RuntimeError(
@@ -185,51 +195,38 @@ def sync(*, root: Path = ROOT, config_path: Path = DEFAULT_CONFIG, ref: str = "m
         )
 
     expected_names = {asset["fileName"] for asset in assets}
-    missing = sorted(expected_names - upstream_names)
+    missing = sorted(expected_names - blobs.keys())
     if missing:
         raise RuntimeError("Mapped upstream BIN files are missing at ref " f"{ref!r}: {', '.join(missing)}")
 
-    target_directory = root / "FirmwareAssets"
-    target_directory.mkdir(parents=True, exist_ok=True)
-    changed: list[str] = []
-    for asset in assets:
-        payload = download_raw(repository, f"{directory}/{asset['fileName']}", ref)
-        verify_payload(asset, payload)
-        target = target_directory / asset["fileName"]
-        if not target.exists() or target.read_bytes() != payload:
-            if dry_run:
-                changed.append(f"would update {target.relative_to(root)}")
-            else:
-                temporary = tempfile.NamedTemporaryFile("wb", dir=target_directory,
-                                                        prefix=f".{target.name}.", delete=False)
-                try:
-                    with temporary:
-                        temporary.write(payload)
-                    os.replace(temporary.name, target)
-                except Exception:
-                    try:
-                        os.unlink(temporary.name)
-                    except FileNotFoundError:
-                        pass
-                    raise
-                changed.append(str(target.relative_to(root)))
+    # Collect verified downloads first. A bad final download must not install the first one.
+    changes: dict[Path, bytes] = {}
+    for name, sha in sorted(blobs.items()):
+        target = root / "FirmwareAssets" / name
+        payload = target.read_bytes() if target.is_file() else None
+        if payload is None or blob_id(payload) != sha:
+            payload = download_raw(repository, f"{directory}/{name}", commit)
+            changes[target] = payload
+        verify_payload(reviewed[name], payload)
+        if target in changes and blob_id(payload) != sha:
+            raise ValueError(f"Upstream blob ID mismatch for {name}")
 
-    manifest_path = root / "package_firmware.json"
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    manifest_changed = replace_manifest_entries(manifest, assets)
     if manifest_changed:
-        if not dry_run:
-            commit = upstream_commit(repository, ref)
-            manifest["revision"] = f"upstream-{ref}-{commit[:12]}"[:80]
-            write_json(manifest_path, manifest)
-        changed.append(str(manifest_path.relative_to(root)) if not dry_run else "would update package_firmware.json")
+        manifest["revision"] = f"upstream-{ref[:52]}-{commit[:12]}"
+        changes[manifest_path] = manifest_bytes(manifest)
 
-    if not changed:
-        print(f"Upstream firmware is current at {repository}@{ref}.")
-    else:
-        print(f"Synchronized {len(assets)} reviewed upstream firmware entries from {repository}@{ref}.")
-        for item in changed:
-            print(f"- {item}")
+    if changes and not dry_run:
+        with tempfile.TemporaryDirectory(dir=root) as temporary:
+            for target, data in changes.items():
+                (Path(temporary) / target.name).write_bytes(data)
+            for target in changes:  # Publish the manifest last.
+                target.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(Path(temporary) / target.name, target)
+
+    changed = [str(path.relative_to(root)) for path in changes]
+    print(f"Verified {len(blobs)} BINs at {repository}@{commit}. {len(changed)} file changes.")
+    for item in changed:
+        print(f"- {'would update' if dry_run else 'updated'} {item}")
     return changed
 
 
@@ -242,8 +239,8 @@ def main() -> int:
     args = parser.parse_args()
     try:
         sync(ref=args.ref, repository=args.repository, config_path=args.config, dry_run=args.dry_run)
-    except (OSError, RuntimeError, ValueError, subprocess.CalledProcessError) as error:
-        print(f"sync-upstream-firmware: {error}", file=os.sys.stderr)
+    except (KeyError, OSError, RuntimeError, TypeError, ValueError, subprocess.CalledProcessError) as error:
+        print(f"sync-upstream-firmware: {error}", file=sys.stderr)
         return 1
     return 0
 
