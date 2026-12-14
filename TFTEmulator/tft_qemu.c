@@ -3,10 +3,12 @@
 #include "qemu/bswap.h"
 #include "qemu/main-loop.h"
 #include "qemu/rcu.h"
+#include "qemu/timer.h"
 #include "system/system.h"
 #include "system/runstate.h"
 #include "exec/tb-flush.h"
 #include "hw/arm/tft_board.h"
+#include "hw/arm/tft_ap.h"
 #include "hw/arm/tft_qemu.h"
 
 typedef struct {
@@ -23,9 +25,95 @@ static QEMUBH *control;
 static bool started, terminated;
 static int state;
 static uint64_t generation, active_generation;
-static uint32_t screens[2][TFT_LCD_WIDTH * TFT_LCD_HEIGHT];
-static unsigned front;
+static uint8_t screens[3][TFT_LCD_WIDTH * TFT_LCD_HEIGHT * 3];
+static int front, reading = -1;
 static uint64_t sequence;
+
+static struct {
+    TFTInput updates[64], buttons[12];
+    unsigned count, head, presses;
+    bool held;
+    int64_t deadline;
+} input;
+
+static bool enqueue(TFTInput item)
+{
+    pthread_mutex_lock(&lock);
+    bool accepted = state == TFT_VM_RUNNING;
+    if (accepted) {
+        unsigned i = 0;
+        while (i < input.count && input.updates[i].key != item.key) ++i;
+        accepted = i < ARRAY_SIZE(input.updates);
+        if (accepted) {
+            input.updates[i] = item;
+            if (i == input.count) ++input.count;
+        }
+    }
+    pthread_mutex_unlock(&lock);
+    return accepted;
+}
+
+bool tft_vm_set(uint32_t key, uint32_t value)
+{
+    return key && enqueue((TFTInput){.key = key, .value = value});
+}
+
+bool tft_vm_text(uint32_t key, const char *text)
+{
+    TFTInput item = {.key = key};
+    switch (key) {
+    case 0xab8a0cc5: item.size = 20; break; /* incoming number */
+    case 0x3c215092: case 0xadd55c3b: case 0x6dff5871: item.size = 64; break;
+    default: return false;
+    }
+    if (!text) return false;
+    size_t length = strnlen(text, item.size);
+    if (length == item.size) return false;
+    memcpy(item.text, text, length);
+    return enqueue(item);
+}
+
+bool tft_vm_press(uint32_t key, uint32_t value)
+{
+    unsigned limit = key == 0x2b66a67a ? 5 : key == 0x16875240 ? 2 :
+                     (key == 0x4460951b || key == 0xa4090366) ? 1 : 0;
+    if (!value || value > limit) return false;
+    pthread_mutex_lock(&lock);
+    bool accepted = state == TFT_VM_RUNNING && input.presses < ARRAY_SIZE(input.buttons);
+    if (accepted) {
+        unsigned i = (input.head + input.presses++) % ARRAY_SIZE(input.buttons);
+        input.buttons[i] = (TFTInput){.key = key, .value = value};
+    }
+    pthread_mutex_unlock(&lock);
+    return accepted;
+}
+
+bool tft_input_next(TFTInput *item)
+{
+    bool ready = false;
+    pthread_mutex_lock(&lock);
+    if (active_generation == generation && state == TFT_VM_RUNNING) {
+        int64_t now = qemu_clock_get_ms(QEMU_CLOCK_REALTIME);
+        if (input.presses && now >= input.deadline) {
+            *item = input.buttons[input.head];
+            if (input.held) {
+                item->value = 0;
+                input.head = (input.head + 1) % ARRAY_SIZE(input.buttons);
+                --input.presses;
+            }
+            input.held = !input.held;
+            /* A full redraw can outlast the desktop's 90 ms press under TCI. */
+            input.deadline = now + (input.held ? 850 : 300);
+            ready = true;
+        } else if (input.count) {
+            *item = input.updates[0];
+            memmove(input.updates, input.updates + 1, --input.count * sizeof(*item));
+            ready = true;
+        }
+    }
+    pthread_mutex_unlock(&lock);
+    return ready;
+}
 
 static void free_images(BootImages *images)
 {
@@ -105,6 +193,7 @@ int tft_vm_start(const uint8_t *xip, size_t xip_size, const uint8_t *data, size_
     pthread_mutex_lock(&lock);
     free_images(&pending);
     pending = images;
+    memset(&input, 0, sizeof(input));
     ++generation;
     state = TFT_VM_STARTING;
     if (!started) {
@@ -130,6 +219,7 @@ void tft_vm_stop(void)
     pthread_mutex_lock(&lock);
     ++generation;
     free_images(&pending);
+    memset(&input, 0, sizeof(input));
     state = TFT_VM_IDLE;
     if (control) qemu_bh_schedule(control);
     pthread_mutex_unlock(&lock);
@@ -145,22 +235,22 @@ int tft_vm_state(void)
 
 void tft_display_update(const uint8_t *scanout)
 {
-    /* The physical panel is mounted sideways. Restore landscape orientation
-     * while converting BGR888 to the opaque BGRA format consumed by Swift. */
-    uint32_t *back = screens[front ^ 1];
-    uint32_t colors = 0;
-    const uint8_t *p = scanout;
-    for (int x = TFT_LCD_WIDTH - 1; x >= 0; --x) {
-        for (int y = 0; y < TFT_LCD_HEIGHT; ++y, p += 3) {
-            uint32_t bgr = p[0] | (p[1] << 8) | (p[2] << 16);
-            colors |= bgr;
-            back[y * TFT_LCD_WIDTH + x] = 0xff000000 | bgr;
-        }
-    }
+    /* Single LCD writer. Keep the frame being read immutable, even if the
+     * consumer misses several page flips. Never rotate on the vCPU thread. */
     pthread_mutex_lock(&lock);
-    if (active_generation == generation && (state == TFT_VM_RUNNING || (state == TFT_VM_STARTING && colors)) &&
-        (state == TFT_VM_STARTING || memcmp(screens[front], back, TFT_LCD_BYTES))) {
-        front ^= 1;
+    bool first = state == TFT_VM_STARTING;
+    int back = (front + 1) % 3;
+    if (back == reading) back = (back + 1) % 3;
+    pthread_mutex_unlock(&lock);
+    if (first) {
+        if (!scanout[0] && !memcmp(scanout, scanout + 1, sizeof(screens[0]) - 1)) return;
+    } else if (!memcmp(screens[front], scanout, sizeof(screens[0]))) {
+        return;
+    }
+    memcpy(screens[back], scanout, sizeof(screens[0]));
+    pthread_mutex_lock(&lock);
+    if (active_generation == generation && (state == TFT_VM_RUNNING || state == TFT_VM_STARTING)) {
+        front = back;
         ++sequence;
         state = TFT_VM_RUNNING;
     }
@@ -172,12 +262,29 @@ uint64_t tft_vm_frame(uint64_t last, uint8_t *pixels, size_t size, int *width, i
     if (!pixels || !width || !height) return 0;
     uint64_t result = 0;
     pthread_mutex_lock(&lock);
-    if (state == TFT_VM_RUNNING && last != sequence && TFT_LCD_BYTES <= size) {
-        memcpy(pixels, screens[front], TFT_LCD_BYTES);
-        *width = TFT_LCD_WIDTH;
-        *height = TFT_LCD_HEIGHT;
+    uint64_t request = generation;
+    if (state == TFT_VM_RUNNING && last != sequence && TFT_LCD_BYTES <= size && reading < 0) {
+        reading = front;
         result = sequence;
     }
     pthread_mutex_unlock(&lock);
+    if (!result) return 0;
+    /* Rotate in tiles to keep the output rows in cache. */
+    const uint8_t *source = screens[reading];
+    for (int row = 0; row < TFT_LCD_HEIGHT; row += 32) {
+        for (int x = TFT_LCD_WIDTH - 1; x >= 0; --x) {
+            const uint8_t *p = source + 3 * ((TFT_LCD_WIDTH - 1 - x) * TFT_LCD_HEIGHT + row);
+            for (int y = row; y < MIN(row + 32, TFT_LCD_HEIGHT); ++y, p += 3) {
+                uint32_t color = 0xff000000u | p[0] | (p[1] << 8) | (p[2] << 16);
+                memcpy(pixels + 4 * (y * TFT_LCD_WIDTH + x), &color, 4);
+            }
+        }
+    }
+    pthread_mutex_lock(&lock);
+    reading = -1;
+    if (state != TFT_VM_RUNNING || generation != request) result = 0;
+    pthread_mutex_unlock(&lock);
+    *width = TFT_LCD_WIDTH;
+    *height = TFT_LCD_HEIGHT;
     return result;
 }

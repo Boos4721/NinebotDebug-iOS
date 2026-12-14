@@ -130,7 +130,7 @@ mkdir -p "$QEMU_BUILD"
 if [[ ! -f "$SOURCE/subprojects/dtc/meson.build" ]]; then
   cp -R "$WORK/$dtc" "$SOURCE/subprojects/dtc"
 fi
-for change in qemu-ios ios-platform; do
+for change in qemu-ios ios-platform tci-performance; do
   patch_file="$ROOT/TFTEmulator/$change.patch"
   # Treat the extracted upstream tree as standalone, even inside an app checkout.
   export GIT_CEILING_DIRECTORIES="$WORK"

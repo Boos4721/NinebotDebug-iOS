@@ -21,6 +21,11 @@ enum {
 int tft_vm_start(const uint8_t *xip, size_t xip_size, const uint8_t *data, size_t data_size, bool play_intro);
 void tft_vm_stop(void);
 int tft_vm_state(void);
+// Only the local, running dashboard receives these controls. Scalar updates coalesce.
+bool tft_vm_set(uint32_t key, uint32_t value);
+bool tft_vm_text(uint32_t key, const char *text);
+// Queue a complete press/release pair, including repeated presses of the same key.
+bool tft_vm_press(uint32_t key, uint32_t value);
 // Copies the latest opaque BGRA frame. Pass the last delivered sequence to avoid repeat copies.
 uint64_t tft_vm_frame(uint64_t sequence, uint8_t *pixels, size_t size, int *width, int *height);
 

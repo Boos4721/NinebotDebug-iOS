@@ -73,7 +73,7 @@
 			isa = PBXShellScriptBuildPhase;
 			buildActionMask = 2147483647;
 			files = ();
-			inputPaths = ("$(SRCROOT)/Scripts/prepare-tft-framework.sh", "$(SRCROOT)/Scripts/build-tft-qemu.sh", "$(SRCROOT)/TFTEmulator/sources.txt", "$(SRCROOT)/TFTEmulator/bes2600.c", "$(SRCROOT)/TFTEmulator/tft_ap.c", "$(SRCROOT)/TFTEmulator/tft_ap.h", "$(SRCROOT)/TFTEmulator/tft_board.h", "$(SRCROOT)/TFTEmulator/tft_qemu.c", "$(SRCROOT)/TFTEmulator/tft_qemu.h", "$(SRCROOT)/TFTEmulator/qemu-ios.patch", "$(SRCROOT)/TFTEmulator/ios-platform.patch", "$(SRCROOT)/THIRD_PARTY_NOTICES.md", "$(SRCROOT)/LICENSE", );
+			inputPaths = ("$(SRCROOT)/Scripts/prepare-tft-framework.sh", "$(SRCROOT)/Scripts/build-tft-qemu.sh", "$(SRCROOT)/TFTEmulator/sources.txt", "$(SRCROOT)/TFTEmulator/bes2600.c", "$(SRCROOT)/TFTEmulator/tft_ap.c", "$(SRCROOT)/TFTEmulator/tft_ap.h", "$(SRCROOT)/TFTEmulator/tft_board.h", "$(SRCROOT)/TFTEmulator/tft_qemu.c", "$(SRCROOT)/TFTEmulator/tft_qemu.h", "$(SRCROOT)/TFTEmulator/qemu-ios.patch", "$(SRCROOT)/TFTEmulator/ios-platform.patch", "$(SRCROOT)/TFTEmulator/tci-performance.patch", "$(SRCROOT)/THIRD_PARTY_NOTICES.md", "$(SRCROOT)/LICENSE", );
 			name = "Build TFT interpreter";
 			outputPaths = ("$(BUILT_PRODUCTS_DIR)/NinebotTFTQEMU.framework", "$(BUILT_PRODUCTS_DIR)/NinebotTFTQEMU.framework/NinebotTFTQEMU", "$(BUILT_PRODUCTS_DIR)/NinebotTFTQEMU.framework/Modules/module.modulemap", "$(BUILT_PRODUCTS_DIR)/NinebotTFTQEMU.framework/Headers/tft_qemu.h", );
 			runOnlyForDeploymentPostprocessing = 0;

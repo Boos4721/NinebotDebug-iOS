@@ -38,6 +38,7 @@ struct TFTAP {
     Service services[32];
     unsigned endpoints;
     Property properties[128];
+    TFTInput strings[4];
     size_t count;
     uint32_t bus, remote_bus;
     time_t next_clock;
@@ -151,24 +152,58 @@ static uint32_t clock_property(uint32_t key)
     return (local.tm_year % 100) << 16 | (local.tm_mon + 1) << 8 | local.tm_mday;
 }
 
+static void set_property(TFTAP *ap, uint32_t key, uint32_t value)
+{
+    size_t i = 0;
+    while (i < ap->count && ap->properties[i].key != key) ++i;
+    if (i < sizeof(ap->properties) / sizeof(Property)) {
+        ap->properties[i] = (Property){key, value};
+        if (i == ap->count) ++ap->count;
+    }
+}
+
 static void property(TFTAP *ap, uint8_t *p, size_t n)
 {
     uint32_t command = read32(p), key = read32(p + 16);
-    size_t i = 0;
-    while (i < ap->count && ap->properties[i].key != key) ++i;
-    if (command == 1 && i < sizeof(ap->properties) / sizeof(Property)) {
-        ap->properties[i] = (Property){key, read32(p + 20)};
-        if (i == ap->count) ++ap->count;
+    if (command == 1) {
+        set_property(ap, key, read32(p + 20));
     } else if (command == 2) {
+        size_t i = 0;
+        while (i < ap->count && ap->properties[i].key != key) ++i;
         uint32_t value = i < ap->count ? ap->properties[i].value : 0;
         if (key == 0x179e08bc || key == 0x2f9f217b) value = clock_property(key);
         put32(p + 20, value);
     } else if (command == 4) {
         const char *value = key == 0xe33e9390 ? "SIM00000000001" : key == 0x48d15b04 ? "2.5.15" : "";
+        for (unsigned i = 0; i < 4; ++i) {
+            if (ap->strings[i].key == key) value = ap->strings[i].text;
+        }
         memset(p + 24, 0, n - 24);
         size_t length = strlen(value);
         memcpy(p + 24, value, length < n - 24 ? length : n - 24);
     }
+}
+
+static void push_input(TFTAP *ap, const TFTInput *item)
+{
+    uint8_t message[24 + sizeof(item->text)] = {0};
+    put32(message + 16, item->key);
+    if (item->size) {
+        for (unsigned i = 0; i < 4; ++i) {
+            if (!ap->strings[i].key || ap->strings[i].key == item->key) {
+                ap->strings[i] = *item;
+                break;
+            }
+        }
+        put32(message, 7);
+        put32(message + 20, item->size);
+        memcpy(message + 24, item->text, item->size);
+    } else {
+        set_property(ap, item->key, item->value);
+        put32(message, 5);
+        put32(message + 20, item->value);
+    }
+    reply(ap, ap->bus, ap->remote_bus, message, item->size ? 24 + item->size : 28);
 }
 
 static bool directory_exists(const uint8_t *path, size_t size)
@@ -256,7 +291,13 @@ void tft_ap_poll(TFTAP *ap)
         offer(ap, RX, id, BUFFER);
         notify = true;
     }
-    if (ap->bus && __builtin_popcount(ap->free_tx) >= 2 && time(NULL) >= ap->next_clock) {
+    /* Process guest requests first. Keep two descriptors free for replies. */
+    TFTInput item;
+    while (ap->bus && __builtin_popcount(ap->free_tx) > 2 && tft_input_next(&item)) {
+        push_input(ap, &item);
+        notify = true;
+    }
+    if (ap->bus && __builtin_popcount(ap->free_tx) >= 4 && time(NULL) >= ap->next_clock) {
         static const uint32_t keys[] = {0x179e08bc, 0x2f9f217b};
         for (unsigned i = 0; i < 2; ++i) {
             uint8_t message[28] = {5};
