@@ -871,51 +871,65 @@ struct DownloadActivity: View {
         ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
     }
 
-    private var detail: String {
+    private var status: String {
         guard let progress = meter.progress else { return preparing }
         if progress.verifying { return "正在校验 SHA-256" }
-        if progress.received == 0 { return "正在连接 \(progress.route.title)" }
+        return progress.received == 0 ? "正在连接 \(progress.route.title)" : progress.route.title
+    }
+
+    private func transferred(_ progress: DownloadProgress) -> String {
         let total = progress.total.map { " / \(size($0))" } ?? ""
-        return "\(progress.route.title) · \(size(progress.received))\(total)"
+        return "\(size(progress.received))\(total)"
     }
 
-    private var readout: some View {
-        Text(detail).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
-    }
-
-    @ViewBuilder private var percentage: some View {
-        if let progress = meter.progress, let fraction = progress.fraction, !progress.verifying {
-            Text("\(Int(fraction * 100))%")
-                .font(.headline.monospacedDigit()).foregroundStyle(Color.ninebotAccent)
-                .fixedSize().accessibilityHidden(true)
+    @ViewBuilder private var details: some View {
+        if let progress = meter.progress, progress.received > 0, !progress.verifying {
+            ViewThatFits(in: .horizontal) {
+                Text("\(status) · \(transferred(progress))").fixedSize()
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(status)
+                    Text(transferred(progress))
+                }
+            }
         } else {
-            ProgressView().controlSize(.small).accessibilityHidden(true)
+            Text(status)
         }
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(title).font(.subheadline.weight(.semibold)).lineLimit(2)
-                    if !typeSize.isAccessibilitySize { readout }
-                }
+                Text(title).font(.subheadline.weight(.semibold)).lineLimit(2)
+                    .truncationMode(.middle).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
-                if !typeSize.isAccessibilitySize { percentage }
                 Button(action: cancel) {
                     Image(systemName: "xmark.circle.fill").font(.title2).symbolRenderingMode(.hierarchical)
                         .frame(width: 44, height: 44).contentShape(Rectangle())
-                }.buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("取消\(title)")
+                }.buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("取消\(title)").fixedSize()
             }
-            if typeSize.isAccessibilitySize {
-                HStack { readout; Spacer(minLength: 0); percentage }
-            }
-            if let progress = meter.progress, let fraction = progress.fraction {
+            if let progress = meter.progress, let fraction = progress.fraction, !progress.verifying {
                 ProgressView(value: fraction).tint(Color.ninebotAccent)
                     .accessibilityLabel("下载进度")
                     .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: fraction)
                     .id(progress.route)
+            }
+            HStack(spacing: 6) {
+                Group {
+                    if typeSize.isAccessibilitySize { Text(status) } else { details }
+                }.font(.footnote.monospacedDigit()).foregroundStyle(.primary.opacity(0.72))
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                if let progress = meter.progress, let fraction = progress.fraction, !progress.verifying {
+                    Text("\(Int(fraction * 100))%")
+                        .font(.headline.monospacedDigit()).foregroundStyle(Color.ninebotAccent)
+                        .fixedSize().accessibilityHidden(true)
+                } else {
+                    ProgressView().controlSize(.small).tint(Color.ninebotAccent).accessibilityHidden(true)
+                }
+            }
+            if typeSize.isAccessibilitySize, let progress = meter.progress, progress.received > 0, !progress.verifying {
+                Text(transferred(progress)).font(.footnote.monospacedDigit())
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }

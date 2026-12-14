@@ -56,7 +56,7 @@ final class DashboardPresentationTests: XCTestCase {
             let bounds = host.sizeThatFits(in: CGSize(width: 320, height: CGFloat.greatestFiniteMagnitude))
             XCTAssertLessThanOrEqual(bounds.width, 320)
             XCTAssertGreaterThan(bounds.height, 100)
-            host.view.frame = CGRect(origin: .zero, size: bounds)
+            host.view.frame = CGRect(origin: CGPoint(x: 0, y: root.view.safeAreaInsets.top), size: bounds)
             root.view.addSubview(host.view)
             host.didMove(toParent: root)
             host.view.layoutIfNeeded()
