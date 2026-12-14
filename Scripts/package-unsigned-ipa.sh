@@ -24,13 +24,15 @@ APP_PATH="$TEMP_DIR/Payload/NinebotDebug.app"
 mkdir -p "$TEMP_DIR/Payload"
 ditto "$TEMP_DIR/DerivedData/Build/Products/Release-iphoneos/NinebotDebug.app" "$APP_PATH"
 xattr -cr "$APP_PATH"
-FRAMEWORK="$APP_PATH/Frameworks/NinebotTFTQEMU.framework"
-test -s "$FRAMEWORK/Notices.txt"
-test "$(xcrun lipo -archs "$FRAMEWORK/NinebotTFTQEMU")" = arm64
 test "$(xcrun lipo -archs "$APP_PATH/NinebotDebug")" = arm64
 # Xcode strips headers during embedding but skips CodeSignOnCopy for unsigned builds.
-codesign --force --sign - --timestamp=none "$FRAMEWORK"
-codesign --verify --strict "$FRAMEWORK"
+for name in NinebotTFTQEMU NinebotTFTJIT; do
+  framework="$APP_PATH/Frameworks/$name.framework"
+  test -s "$framework/Notices.txt"
+  test "$(xcrun lipo -archs "$framework/$name")" = arm64
+  codesign --force --sign - --timestamp=none "$framework"
+  codesign --verify --strict "$framework"
+done
 python3 - "$TEMP_DIR" "$OUTPUT_PATH" <<'PY'
 import os
 import pathlib

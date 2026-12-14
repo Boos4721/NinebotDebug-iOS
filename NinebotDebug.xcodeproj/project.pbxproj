@@ -11,6 +11,8 @@
 		A10000000000000000000018 /* TFTDebugPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000020 /* TFTDebugPanel.swift */; };
 		A10000000000000000000014 /* NinebotTFTQEMU.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A20000000000000000000017 /* NinebotTFTQEMU.framework */; };
 		A10000000000000000000015 /* NinebotTFTQEMU.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = A20000000000000000000017 /* NinebotTFTQEMU.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		A10000000000000000000019 /* NinebotTFTJIT.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A20000000000000000000021 /* NinebotTFTJIT.framework */; };
+		A10000000000000000000020 /* NinebotTFTJIT.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = A20000000000000000000021 /* NinebotTFTJIT.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		A10000000000000000000016 /* TFTEmulatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000018 /* TFTEmulatorTests.swift */; };
 		A10000000000000000000001 /* NinebotApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000001 /* NinebotApp.swift */; };
 		A10000000000000000000002 /* NinebotCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000002 /* NinebotCore.swift */; };
@@ -27,7 +29,7 @@
 		A30000000000000000000001 /* PBXContainerItemProxy */ = {isa = PBXContainerItemProxy; containerPortal = A40000000000000000000001 /* Project object */; proxyType = 1; remoteGlobalIDString = A50000000000000000000001; remoteInfo = NinebotDebug; };
 /* End PBXContainerItemProxy section */
 /* Begin PBXCopyFilesBuildPhase section */
-		AC0000000000000000000002 /* Embed Frameworks */ = {isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = ""; dstSubfolderSpec = 10; files = (A10000000000000000000015 /* NinebotTFTQEMU.framework in Embed Frameworks */, ); name = "Embed Frameworks"; runOnlyForDeploymentPostprocessing = 0; };
+		AC0000000000000000000002 /* Embed Frameworks */ = {isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = ""; dstSubfolderSpec = 10; files = (A10000000000000000000015 /* NinebotTFTQEMU.framework in Embed Frameworks */, A10000000000000000000020 /* NinebotTFTJIT.framework in Embed Frameworks */, ); name = "Embed Frameworks"; runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXCopyFilesBuildPhase section */
 /* Begin PBXFileReference section */
 		A20000000000000000000015 /* TFTBootImages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TFTBootImages.swift; sourceTree = "<group>"; };
@@ -36,6 +38,7 @@
 		A20000000000000000000020 /* TFTDebugPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TFTDebugPanel.swift; sourceTree = "<group>"; };
 		A20000000000000000000017 /* NinebotTFTQEMU.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; path = NinebotTFTQEMU.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		A20000000000000000000018 /* TFTEmulatorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TFTEmulatorTests.swift; sourceTree = "<group>"; };
+		A20000000000000000000021 /* NinebotTFTJIT.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; path = NinebotTFTJIT.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		A20000000000000000000001 /* NinebotApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NinebotApp.swift; sourceTree = "<group>"; };
 		A20000000000000000000002 /* NinebotCore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NinebotCore.swift; sourceTree = "<group>"; };
 		A20000000000000000000003 /* NinebotBLE.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NinebotBLE.swift; sourceTree = "<group>"; };
@@ -51,18 +54,18 @@
 		A20000000000000000000014 /* package_firmware.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = package_firmware.json; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 /* Begin PBXFrameworksBuildPhase section */
-		A60000000000000000000001 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000014 /* NinebotTFTQEMU.framework in Frameworks */, ); runOnlyForDeploymentPostprocessing = 0; };
+		A60000000000000000000001 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000014 /* NinebotTFTQEMU.framework in Frameworks */, A10000000000000000000019 /* NinebotTFTJIT.framework in Frameworks */, ); runOnlyForDeploymentPostprocessing = 0; };
 		A60000000000000000000002 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXFrameworksBuildPhase section */
 /* Begin PBXGroup section */
 		A70000000000000000000001 = {isa = PBXGroup; children = (A70000000000000000000002 /* NinebotDebug-iOS */, A70000000000000000000003 /* Products */, ); sourceTree = "<group>"; };
 		A70000000000000000000002 /* NinebotDebug-iOS */ = {isa = PBXGroup; children = (A70000000000000000000004 /* Sources */, A70000000000000000000005 /* Tests */, A20000000000000000000004 /* Info.plist */, A20000000000000000000012 /* Assets.xcassets */, A20000000000000000000014 /* package_firmware.json */, ); sourceTree = "<group>"; };
-		A70000000000000000000003 /* Products */ = {isa = PBXGroup; children = (A20000000000000000000017 /* NinebotTFTQEMU.framework */, A20000000000000000000007 /* NinebotDebug.app */, A20000000000000000000008 /* NinebotDebugTests.xctest */, ); name = Products; sourceTree = "<group>"; };
+		A70000000000000000000003 /* Products */ = {isa = PBXGroup; children = (A20000000000000000000017 /* NinebotTFTQEMU.framework */, A20000000000000000000021 /* NinebotTFTJIT.framework */, A20000000000000000000007 /* NinebotDebug.app */, A20000000000000000000008 /* NinebotDebugTests.xctest */, ); name = Products; sourceTree = "<group>"; };
 		A70000000000000000000004 /* Sources */ = {isa = PBXGroup; children = (A20000000000000000000015 /* TFTBootImages.swift */, A20000000000000000000016 /* TFTEmulator.swift */, A20000000000000000000019 /* TFTControls.swift */, A20000000000000000000020 /* TFTDebugPanel.swift */, A20000000000000000000001 /* NinebotApp.swift */, A20000000000000000000002 /* NinebotCore.swift */, A20000000000000000000003 /* NinebotBLE.swift */, A20000000000000000000009 /* NinebotPortCore.swift */, A20000000000000000000010 /* NinebotRemoteConfig.swift */, A20000000000000000000011 /* NinebotWiFiOTA.swift */, A20000000000000000000013 /* NinebotFirmwareDownload.swift */, ); path = Sources; sourceTree = "<group>"; };
 		A70000000000000000000005 /* Tests */ = {isa = PBXGroup; children = (A20000000000000000000018 /* TFTEmulatorTests.swift */, A20000000000000000000006 /* NinebotCoreTests.swift */, ); path = Tests; sourceTree = "<group>"; };
 /* End PBXGroup section */
 /* Begin PBXNativeTarget section */
-		A50000000000000000000001 /* NinebotDebug */ = {isa = PBXNativeTarget; buildConfigurationList = A80000000000000000000002 /* Build configuration list for PBXNativeTarget "NinebotDebug" */; buildPhases = (AC0000000000000000000001 /* Build TFT interpreter */, A60000000000000000000001 /* Frameworks */, A90000000000000000000001 /* Sources */, A90000000000000000000002 /* Resources */, AC0000000000000000000002 /* Embed Frameworks */, ); buildRules = (); dependencies = (); name = NinebotDebug; productName = NinebotDebug; productReference = A20000000000000000000007 /* NinebotDebug.app */; productType = "com.apple.product-type.application"; };
+		A50000000000000000000001 /* NinebotDebug */ = {isa = PBXNativeTarget; buildConfigurationList = A80000000000000000000002 /* Build configuration list for PBXNativeTarget "NinebotDebug" */; buildPhases = (AC0000000000000000000001 /* Build TFT QEMU backends */, A60000000000000000000001 /* Frameworks */, A90000000000000000000001 /* Sources */, A90000000000000000000002 /* Resources */, AC0000000000000000000002 /* Embed Frameworks */, ); buildRules = (); dependencies = (); name = NinebotDebug; productName = NinebotDebug; productReference = A20000000000000000000007 /* NinebotDebug.app */; productType = "com.apple.product-type.application"; };
 		A50000000000000000000002 /* NinebotDebugTests */ = {isa = PBXNativeTarget; buildConfigurationList = A80000000000000000000003 /* Build configuration list for PBXNativeTarget "NinebotDebugTests" */; buildPhases = (A60000000000000000000002 /* Frameworks */, A90000000000000000000003 /* Sources */, A90000000000000000000004 /* Resources */, ); buildRules = (); dependencies = (A30000000000000000000002 /* PBXTargetDependency */, ); name = NinebotDebugTests; productName = NinebotDebugTests; productReference = A20000000000000000000008 /* NinebotDebugTests.xctest */; productType = "com.apple.product-type.bundle.unit-test"; };
 /* End PBXNativeTarget section */
 /* Begin PBXProject section */
@@ -73,13 +76,13 @@
 		A90000000000000000000004 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXResourcesBuildPhase section */
 /* Begin PBXShellScriptBuildPhase section */
-		AC0000000000000000000001 /* Build TFT interpreter */ = {
+		AC0000000000000000000001 /* Build TFT QEMU backends */ = {
 			isa = PBXShellScriptBuildPhase;
 			buildActionMask = 2147483647;
 			files = ();
 			inputPaths = ("$(SRCROOT)/Scripts/prepare-tft-framework.sh", "$(SRCROOT)/Scripts/build-tft-qemu.sh", "$(SRCROOT)/TFTEmulator/sources.txt", "$(SRCROOT)/TFTEmulator/bes2600.c", "$(SRCROOT)/TFTEmulator/tft_ap.c", "$(SRCROOT)/TFTEmulator/tft_ap.h", "$(SRCROOT)/TFTEmulator/tft_board.h", "$(SRCROOT)/TFTEmulator/tft_qemu.c", "$(SRCROOT)/TFTEmulator/tft_qemu.h", "$(SRCROOT)/TFTEmulator/qemu-ios.patch", "$(SRCROOT)/TFTEmulator/ios-platform.patch", "$(SRCROOT)/TFTEmulator/tci-performance.patch", "$(SRCROOT)/THIRD_PARTY_NOTICES.md", "$(SRCROOT)/LICENSE", );
-			name = "Build TFT interpreter";
-			outputPaths = ("$(BUILT_PRODUCTS_DIR)/NinebotTFTQEMU.framework", "$(BUILT_PRODUCTS_DIR)/NinebotTFTQEMU.framework/NinebotTFTQEMU", "$(BUILT_PRODUCTS_DIR)/NinebotTFTQEMU.framework/Modules/module.modulemap", "$(BUILT_PRODUCTS_DIR)/NinebotTFTQEMU.framework/Headers/tft_qemu.h", );
+			name = "Build TFT QEMU backends";
+			outputPaths = ("$(BUILT_PRODUCTS_DIR)/NinebotTFTQEMU.framework", "$(BUILT_PRODUCTS_DIR)/NinebotTFTQEMU.framework/NinebotTFTQEMU", "$(BUILT_PRODUCTS_DIR)/NinebotTFTQEMU.framework/Modules/module.modulemap", "$(BUILT_PRODUCTS_DIR)/NinebotTFTQEMU.framework/Headers/tft_qemu.h", "$(BUILT_PRODUCTS_DIR)/NinebotTFTJIT.framework", "$(BUILT_PRODUCTS_DIR)/NinebotTFTJIT.framework/NinebotTFTJIT", );
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/bash;
 			shellScript = "\"$SRCROOT/Scripts/prepare-tft-framework.sh\"\n";

@@ -291,7 +291,7 @@ static void bes_ring(void *opaque)
     bes_transq_update(t);
 }
 
-/* Both virtual CPUs run on one TCI worker. Service RPMsg between instructions. */
+/* Both virtual CPUs run on one TCG worker. Service RPMsg between instructions. */
 static void bes_poll_cpu(CPUState *cpu, run_on_cpu_data data)
 {
     Bes2600State *s = data.host_ptr;

@@ -125,8 +125,6 @@ done < "$ROOT/TFTEmulator/sources.txt"
 build_dependencies
 
 SOURCE="$WORK/qemu-11.1.3"
-QEMU_BUILD="$WORK/qemu-build"
-mkdir -p "$QEMU_BUILD"
 if [[ ! -f "$SOURCE/subprojects/dtc/meson.build" ]]; then
   cp -R "$WORK/$dtc" "$SOURCE/subprojects/dtc"
 fi
@@ -135,6 +133,13 @@ for change in qemu-ios ios-platform tci-performance; do
   # Treat the extracted upstream tree as standalone, even inside an app checkout.
   export GIT_CEILING_DIRECTORIES="$WORK"
   if ! git -C "$SOURCE" apply --unidiff-zero --check --reverse "$patch_file" 2>/dev/null; then
+    # A cached build may have an older version of this patch. Restore only
+    # its upstream inputs from the verified archive, not the build directories.
+    if ! git -C "$SOURCE" apply --unidiff-zero --check "$patch_file" 2>/dev/null; then
+      files=()
+      while read -r file; do files+=("qemu-11.1.3/$file"); done < <(sed -n 's|^--- a/||p' "$patch_file")
+      tar -xf "$DOWNLOADS/qemu-11.1.3.tar.xz" -C "$WORK" "${files[@]}"
+    fi
     git -C "$SOURCE" apply --unidiff-zero "$patch_file"
   fi
 done
@@ -144,8 +149,12 @@ for file in bes2600.c tft_ap.c tft_ap.h tft_board.h tft_qemu.h tft_qemu.c; do
   cmp -s "$ROOT/TFTEmulator/$file" "$dest" || cp "$ROOT/TFTEmulator/$file" "$dest"
 done
 
-if [[ ! -f "$QEMU_BUILD/build.ninja" ]]; then
-  (cd "$QEMU_BUILD" && env -u SDKROOT "$SOURCE/configure" \
+build_backend() {
+  local name=$1 build="$WORK/$2" interpreter=$3 symbol=$4
+  local framework="$WORK/$name.framework"
+  mkdir -p "$build"
+  if [[ ! -f "$build/build.ninja" ]]; then
+    (cd "$build" && env -u SDKROOT "$SOURCE/configure" \
     --target-list=arm-softmmu --with-devices-arm=tft --without-default-devices \
     --cross-prefix= --cpu="$MACHINE" --host-cc=/usr/bin/clang \
     --cc="$CLANG" --objcc="$CLANG" --cxx="$CLANGXX" \
@@ -153,22 +162,30 @@ if [[ ! -f "$QEMU_BUILD/build.ninja" ]]; then
     --extra-objcflags="-target $TARGET -isysroot $SDK" \
     --extra-ldflags="-target $TARGET -isysroot $SDK -L$PREFIX/lib" \
     --without-default-features --disable-download --disable-docs --disable-tools \
-    --enable-pixman --enable-tcg --enable-tcg-interpreter --enable-fdt=internal --disable-werror)
-fi
-ninja -C "$QEMU_BUILD" -j "$JOBS" libNinebotTFTQEMU.dylib
-
-name=NinebotTFTQEMU
-framework="$WORK/$name.framework"
-mkdir -p "$framework/Headers" "$framework/Modules"
-cp "$QEMU_BUILD/lib$name.dylib" "$framework/$name"
-install_name_tool -id "@rpath/$name.framework/$name" "$framework/$name"
-strip -S -x "$framework/$name"
-cp "$ROOT/TFTEmulator/tft_qemu.h" "$framework/Headers/"
-printf 'framework module %s { header "tft_qemu.h" export * }\n' "$name" > "$framework/Modules/module.modulemap"
-cat > "$framework/Info.plist" <<EOF
+    --enable-pixman --enable-tcg "$interpreter" --enable-fdt=internal --disable-werror)
+  fi
+  ninja -C "$build" -j "$JOBS" libNinebotTFTQEMU.dylib
+  mkdir -p "$framework"
+  cp "$build/libNinebotTFTQEMU.dylib" "$framework/$name"
+  install_name_tool -id "@rpath/$name.framework/$name" "$framework/$name"
+  strip -S -x "$framework/$name"
+  # Each QEMU instance needs a private GLib registry, also after a mode switch.
+  local dependencies
+  dependencies=$(xcrun otool -L "$framework/$name")
+  if [[ "$dependencies" == *libglib-2.0* || "$(xcrun nm -gjU "$framework/$name")" != "$symbol" ]]; then
+    printf 'Expected %s to use static GLib and export only %s\n' "$name" "$symbol" >&2
+    exit 1
+  fi
+  # Swift imports the common API only once. Both libraries export distinct tables.
+  if [[ "$name" == NinebotTFTQEMU ]]; then
+    mkdir -p "$framework/Headers" "$framework/Modules"
+    cp "$ROOT/TFTEmulator/tft_qemu.h" "$framework/Headers/"
+    printf 'framework module %s { header "tft_qemu.h" export * }\n' "$name" > "$framework/Modules/module.modulemap"
+  fi
+  cat > "$framework/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>com.reawork.NinebotDebug.TFTQEMU</string>
+<key>CFBundleIdentifier</key><string>com.reawork.NinebotDebug.${name#Ninebot}</string>
 <key>CFBundlePackageType</key><string>FMWK</string>
 <key>CFBundleName</key><string>$name</string>
 <key>CFBundleExecutable</key><string>$name</string>
@@ -177,11 +194,15 @@ cat > "$framework/Info.plist" <<EOF
 <key>MinimumOSVersion</key><string>16.0</string>
 </dict></plist>
 EOF
-for file in "$ROOT/LICENSE" "$ROOT/THIRD_PARTY_NOTICES.md" "$SOURCE/LICENSE" "$SOURCE/COPYING" \
+  for file in "$ROOT/LICENSE" "$ROOT/THIRD_PARTY_NOTICES.md" "$SOURCE/LICENSE" "$SOURCE/COPYING" \
   "$WORK/glib-2.84.4/COPYING" "$WORK/pixman-0.46.4/COPYING" "$WORK/pcre2-10.46/LICENCE.md" \
   "$WORK/$intl/COPYING" "$WORK/libffi-3.4.8/LICENSE" "$WORK/$dtc/BSD-2-Clause"; do
-  printf '\n--- %s ---\n\n' "$(basename "$(dirname "$file")")"
-  cat "$file"
-done > "$framework/Notices.txt"
-codesign --force --sign - "$framework"
-printf 'Built %s\n' "$framework"
+    printf '\n--- %s ---\n\n' "$(basename "$(dirname "$file")")"
+    cat "$file"
+  done > "$framework/Notices.txt"
+  codesign --force --sign - "$framework"
+  printf 'Built %s\n' "$framework"
+}
+
+build_backend NinebotTFTQEMU qemu-build --enable-tcg-interpreter _tft_vm_tci
+build_backend NinebotTFTJIT qemu-jit-build --disable-tcg-interpreter _tft_vm_jit

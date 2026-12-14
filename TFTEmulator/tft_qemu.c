@@ -10,6 +10,30 @@
 #include "hw/arm/tft_board.h"
 #include "hw/arm/tft_ap.h"
 #include "hw/arm/tft_qemu.h"
+#include <TargetConditionals.h>
+
+#define TFT_TB_MIB 16
+#ifdef CONFIG_TCG_INTERPRETER
+#define TFT_SPLIT_WX "off"
+#else
+#define TFT_SPLIT_WX "on"
+extern bool tft_jit_reserve(size_t size);
+
+static bool jit_allowed(void)
+{
+#if TARGET_OS_IOS && !TARGET_OS_SIMULATOR
+    /* A development signature alone is not evidence that this process may
+     * execute translated code. Check the process' dynamic-debugging status. */
+    extern int csops(pid_t, unsigned int, void *, size_t) __attribute__((weak_import));
+    enum { CS_OPS_STATUS = 0, CS_DEBUGGED = 0x10000000 };
+    uint32_t flags = 0;
+    return csops && csops(getpid(), CS_OPS_STATUS, &flags, sizeof(flags)) == 0 &&
+           (flags & CS_DEBUGGED);
+#else
+    return true;
+#endif
+}
+#endif
 
 typedef struct {
     uint8_t *xip, *data;
@@ -55,12 +79,12 @@ static bool enqueue(TFTInput item)
     return accepted;
 }
 
-bool tft_vm_set(uint32_t key, uint32_t value)
+static bool tft_vm_set(uint32_t key, uint32_t value)
 {
     return key && enqueue((TFTInput){.key = key, .value = value});
 }
 
-bool tft_vm_text(uint32_t key, const char *text)
+static bool tft_vm_text(uint32_t key, const char *text)
 {
     TFTInput item = {.key = key};
     switch (key) {
@@ -75,7 +99,7 @@ bool tft_vm_text(uint32_t key, const char *text)
     return enqueue(item);
 }
 
-bool tft_vm_press(uint32_t key, uint32_t value)
+static bool tft_vm_press(uint32_t key, uint32_t value)
 {
     unsigned limit = key == 0x2b66a67a ? 5 : key == 0x16875240 ? 2 :
                      (key == 0x4460951b || key == 0xa4090366) ? 1 : 0;
@@ -90,7 +114,7 @@ bool tft_vm_press(uint32_t key, uint32_t value)
     return accepted;
 }
 
-void tft_vm_cancel_presses(void)
+static void tft_vm_cancel_presses(void)
 {
     pthread_mutex_lock(&lock);
     input.presses = input.held ? 1 : 0;
@@ -169,7 +193,8 @@ static void transition(void *opaque)
 static void *run_machine(void *opaque)
 {
     const char *options[] = {
-        "NinebotTFTQEMU", "-M", "bes2600", "-accel", "tcg,thread=single,tb-size=16,split-wx=off",
+        "NinebotTFTQEMU", "-M", "bes2600", "-accel",
+        "tcg,thread=single,tb-size=" stringify(TFT_TB_MIB) ",split-wx=" TFT_SPLIT_WX,
         "-display", "none", "-serial", "null", "-monitor", "none", "-nodefaults",
         "-no-user-config", "-no-shutdown", "-S", NULL
     };
@@ -194,12 +219,18 @@ static void *run_machine(void *opaque)
     return NULL;
 }
 
-int tft_vm_start(const uint8_t *xip, size_t xip_size, const uint8_t *data, size_t data_size, bool play_intro)
+static int tft_vm_start(const uint8_t *xip, size_t xip_size, const uint8_t *data, size_t data_size, bool play_intro)
 {
     if (!xip || !data || xip_size < 0x145e8 || xip_size > (8 << 20) + 4 ||
         data_size < 8 || data_size > (0x7e2400 + 4) ||
         ldl_be_p(xip) != xip_size - 4 || ldl_be_p(data) != data_size - 4 ||
         ldl_le_p(xip + 4) != 0xe59ff018 || ldl_le_p(xip + 36) != 0x341145e0) return -1;
+#ifndef CONFIG_TCG_INTERPRETER
+    pthread_mutex_lock(&lock);
+    bool ready = jit_allowed() && (started || tft_jit_reserve(TFT_TB_MIB * 1024 * 1024));
+    pthread_mutex_unlock(&lock);
+    if (!ready) return TFT_JIT_UNAVAILABLE;
+#endif
     BootImages images = {malloc(xip_size - 4), malloc(data_size - 4), xip_size - 4, data_size - 4, play_intro};
     if (!images.xip || !images.data) {
         free_images(&images);
@@ -231,7 +262,7 @@ int tft_vm_start(const uint8_t *xip, size_t xip_size, const uint8_t *data, size_
     return result;
 }
 
-void tft_vm_stop(void)
+static void tft_vm_stop(void)
 {
     pthread_mutex_lock(&lock);
     ++generation;
@@ -242,7 +273,7 @@ void tft_vm_stop(void)
     pthread_mutex_unlock(&lock);
 }
 
-int tft_vm_state(void)
+static int tft_vm_state(void)
 {
     pthread_mutex_lock(&lock);
     int result = state;
@@ -275,7 +306,7 @@ void tft_display_update(const uint8_t *scanout)
     pthread_mutex_unlock(&lock);
 }
 
-uint64_t tft_vm_frame(uint64_t last, uint8_t *pixels, size_t size, int *width, int *height)
+static uint64_t tft_vm_frame(uint64_t last, uint8_t *pixels, size_t size, int *width, int *height)
 {
     if (!pixels || !width || !height) return 0;
     uint64_t result = 0;
@@ -306,3 +337,13 @@ uint64_t tft_vm_frame(uint64_t last, uint8_t *pixels, size_t size, int *width, i
     *height = TFT_LCD_HEIGHT;
     return result;
 }
+
+#ifdef CONFIG_TCG_INTERPRETER
+const TFTBackend tft_vm_tci = {
+#else
+const TFTBackend tft_vm_jit = {
+#endif
+    .start = tft_vm_start, .stop = tft_vm_stop, .state = tft_vm_state,
+    .set = tft_vm_set, .text = tft_vm_text, .press = tft_vm_press,
+    .cancel_presses = tft_vm_cancel_presses, .frame = tft_vm_frame,
+};

@@ -2,6 +2,7 @@ import XCTest
 import CryptoKit
 import SwiftUI
 import UIKit
+import NinebotTFTQEMU
 @testable import NinebotDebug
 
 private extension XCTestCase {
@@ -27,6 +28,43 @@ private extension XCTestCase {
 }
 
 final class TFTEmulatorTests: XCTestCase {
+    func testJITPreferenceAndFallback() throws {
+        var attempts: [TFTExecutionMode] = []
+        let jit = try TFTExecutionMode.start(preferJIT: true) { attempts.append($0); return 0 }
+        XCTAssertEqual(jit, .jit)
+        XCTAssertEqual(attempts, [.jit])
+
+        attempts.removeAll()
+        let fallback = try TFTExecutionMode.start(preferJIT: true) {
+            attempts.append($0)
+            return $0 == .jit ? TFT_JIT_UNAVAILABLE : 0
+        }
+        XCTAssertEqual(fallback, .tci)
+        XCTAssertEqual(attempts, [.jit, .tci])
+
+        attempts.removeAll()
+        let interpreter = try TFTExecutionMode.start(preferJIT: false) { attempts.append($0); return 0 }
+        XCTAssertEqual(interpreter, .tci)
+        XCTAssertEqual(attempts, [.tci])
+    }
+
+    func testBackendErrorsDoNotStartAnotherWorker() {
+        for preferJIT in [true, false] {
+            var attempts: [TFTExecutionMode] = []
+            XCTAssertThrowsError(try TFTExecutionMode.start(preferJIT: preferJIT) {
+                attempts.append($0)
+                return -1
+            })
+            XCTAssertEqual(attempts, preferJIT ? [.jit] : [.tci])
+        }
+        var attempts: [TFTExecutionMode] = []
+        XCTAssertThrowsError(try TFTExecutionMode.start(preferJIT: true) {
+            attempts.append($0)
+            return $0 == .jit ? TFT_JIT_UNAVAILABLE : -1
+        })
+        XCTAssertEqual(attempts, [.jit, .tci])
+    }
+
     private func firmware(_ suffix: String = "") throws -> Data {
         #if targetEnvironment(simulator)
         let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
@@ -153,6 +191,7 @@ final class TFTEmulatorTests: XCTestCase {
         simulator.stop()
         try await Task.sleep(nanoseconds: 50_000_000)
         XCTAssertEqual(simulator.phase, .idle)
+        XCTAssertNil(simulator.executionMode)
         XCTAssertNil(simulator.screen)
         simulator.start(source: .package(Data()), playIntro: false)
         for _ in 0..<100 where simulator.active { try await Task.sleep(nanoseconds: 10_000_000) }
@@ -165,17 +204,20 @@ final class TFTEmulatorTests: XCTestCase {
     func testReleasingEmulatorWhileStartingAllowsNewWindow() async throws {
         var first: TFTEmulator? = TFTEmulator()
         let released = { [weak first] in first == nil }
-        first?.start(source: .package(try firmware()), playIntro: true)
+        first?.start(source: .package(try firmware()), playIntro: true, preferJIT: false)
         for _ in 0..<500 where first?.phase == .preparing { try await Task.sleep(nanoseconds: 10_000_000) }
         XCTAssertEqual(first?.phase, .starting)
+        XCTAssertEqual(first?.executionMode, .tci)
         first = nil
         XCTAssertTrue(released())
         let second = TFTEmulator()
         defer { second.stop() }
-        second.start(source: .package(try firmware()), playIntro: false)
+        second.start(source: .package(try firmware()), playIntro: false, preferJIT: false)
         XCTAssertEqual(second.phase, .preparing)
-        try await Task.sleep(nanoseconds: 50_000_000)
+        for _ in 0..<500 where second.phase == .preparing { try await Task.sleep(nanoseconds: 10_000_000) }
         XCTAssertTrue(second.active)
+        XCTAssertEqual(second.executionMode, .tci)
+        XCTAssertTrue([TFT_VM_STARTING, TFT_VM_RUNNING].contains(Int(tft_vm_tci.state())))
     }
 
     @MainActor
@@ -197,7 +239,7 @@ final class TFTEmulatorTests: XCTestCase {
             let view = TFTEmulatorView(firmware: input, name: name, folder: folder, emulator: emulator)
             let page = UIHostingController(rootView: view)
             root.present(page, animated: false)
-            emulator.start(source: try XCTUnwrap(view.source), playIntro: false)
+            emulator.start(source: try XCTUnwrap(view.source), playIntro: false, preferJIT: folder == nil)
             XCTAssertNil(emulator.screen)
             let deadline = ContinuousClock.now.advanced(by: .seconds(300))
             var last: CGImage?
@@ -213,7 +255,9 @@ final class TFTEmulatorTests: XCTestCase {
                     try await Task.sleep(nanoseconds: 2_000_000_000)
                     last = emulator.screen
                     if let last, hasDashboard(last, theme: suffix.isEmpty) {
-                        print("\(name) dashboard after \(elapsed)")
+                        let mode = try XCTUnwrap(emulator.executionMode)
+                        if folder != nil { XCTAssertEqual(mode, .tci) }
+                        print("\(name) \(mode.rawValue) dashboard after \(elapsed)")
                         stable = true
                         break
                     }
@@ -236,6 +280,7 @@ final class TFTEmulatorTests: XCTestCase {
             for _ in 0..<100 where emulator.active { try await Task.sleep(nanoseconds: 10_000_000) }
             XCTAssertFalse(emulator.active, "关闭模拟页面时应停止 QEMU")
             XCTAssertEqual(emulator.phase, .idle)
+            XCTAssertNil(emulator.executionMode)
             XCTAssertNil(emulator.screen)
         }
     }
@@ -288,7 +333,7 @@ final class TFTEmulatorTests: XCTestCase {
             try await waitForDemoTime(beat, controls: controls)
             XCTAssertEqual(emulator.phase, .running)
             XCTAssertNil(controls.warning)
-            let current = try XCTUnwrap(emulator.screen)
+            _ = try XCTUnwrap(emulator.screen)
             switch beat {
             case 5:
                 XCTAssertTrue(controls.isOn(.left))

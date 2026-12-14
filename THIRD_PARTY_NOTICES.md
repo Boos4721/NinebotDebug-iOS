@@ -3,18 +3,20 @@
 ## iOS TFT emulator
 
 `TFTEmulator/` adapts the BES2600 machine from the supplied E80MK2 debug console.
-The iOS variant embeds QEMU 11.1.3 with the TCI interpreter and an in-memory AP.
-QEMU as a whole is distributed under GNU GPL version 2. The original MIT notices
+The iOS variant embeds QEMU 11.1.3 with native TCG JIT and TCI interpreter
+backends, plus an in-memory AP. Runtime memory permission checks select JIT when
+available and otherwise retain the interpreter. QEMU as a whole is distributed
+under GNU GPL version 2. The original MIT notices
 for the app remain in effect for its own source files. The combined build with
 QEMU is distributed under GPLv2. QEMU is a trademark of Fabrice Bellard.
 
-`TFTEmulator/sources.txt` pins the upstream archives used to build the framework
-with GLib, proxy-libintl, PCRE2, libffi, Pixman and libfdt. `Notices.txt` in the
+`TFTEmulator/sources.txt` pins the upstream archives used to build both frameworks
+with GLib, proxy-libintl, PCRE2, libffi, Pixman and libfdt. `Notices.txt` in each
 framework contains the license texts. The `NinebotDebug-iOS-source.tar.gz`
 release asset includes the app source, patches, build scripts and upstream
 archives. Extract it and run `Scripts/package-unsigned-ipa.sh` on a Mac with
 Xcode and the build tools listed in the README to rebuild the app. No dashboard
-firmware, fonts, screenshots or extracted media are linked into the framework.
+firmware, fonts, screenshots or extracted media are linked into either framework.
 
 ## AndroidX and Material Components
 

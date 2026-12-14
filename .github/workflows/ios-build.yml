@@ -30,8 +30,12 @@ jobs:
       - name: Package simulator and corresponding sources
         run: |
           APP="$RUNNER_TEMP/NinebotDerivedData/Build/Products/Debug-iphonesimulator/NinebotDebug.app"
-          codesign --force --sign - --timestamp=none "$APP/Frameworks/NinebotTFTQEMU.framework"
-          codesign --verify --strict "$APP/Frameworks/NinebotTFTQEMU.framework"
+          for name in NinebotTFTQEMU NinebotTFTJIT; do
+            framework="$APP/Frameworks/$name.framework"
+            test -s "$framework/Notices.txt"
+            codesign --force --sign - --timestamp=none "$framework"
+            codesign --verify --strict "$framework"
+          done
           ditto -ck --keepParent "$APP" "$RUNNER_TEMP/NinebotDebug-simulator.zip"
           Scripts/package-ios-source.sh "$RUNNER_TEMP/NinebotDebug-iOS-source.tar.gz"
       - name: Upload simulator app

@@ -70,16 +70,16 @@ enum TFTCommand: Equatable {
     case value(TFTProperty, UInt32)
     case text(TFTProperty, String)
 
-    func send() -> Bool {
+    func send(using backend: TFTBackend) -> Bool {
         switch self {
         case let .press(key):
             let (property, value) = key.input
-            return tft_vm_press(property.rawValue, value)
+            return backend.press(property.rawValue, value)
         case .cancelPresses:
-            tft_vm_cancel_presses()
+            backend.cancel_presses()
             return true
-        case let .value(key, value): return tft_vm_set(key.rawValue, value)
-        case let .text(key, text): return text.withCString { tft_vm_text(key.rawValue, $0) }
+        case let .value(key, value): return backend.set(key.rawValue, value)
+        case let .text(key, text): return text.withCString { backend.text(key.rawValue, $0) }
         }
     }
 }
@@ -111,7 +111,7 @@ final class TFTControls: ObservableObject {
     private var enabled = false
     private let output: (TFTCommand) -> Bool
 
-    init(output: @escaping (TFTCommand) -> Bool = { $0.send() }) {
+    init(output: @escaping (TFTCommand) -> Bool) {
         self.output = output
     }
 

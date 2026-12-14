@@ -17,18 +17,28 @@ enum {
     TFT_VM_FAILED,
 };
 
-// The input is copied before this function returns. Each image includes its length header.
-int tft_vm_start(const uint8_t *xip, size_t xip_size, const uint8_t *data, size_t data_size, bool play_intro);
-void tft_vm_stop(void);
-int tft_vm_state(void);
-// Only the local, running dashboard receives these controls. Scalar updates coalesce.
-bool tft_vm_set(uint32_t key, uint32_t value);
-bool tft_vm_text(uint32_t key, const char *text);
-// Queue a complete press/release pair, including repeated presses of the same key.
-bool tft_vm_press(uint32_t key, uint32_t value);
-// Drop queued presses. If the dashboard already received a key down, release it.
-void tft_vm_cancel_presses(void);
-// Copies the latest opaque BGRA frame. Pass the last delivered sequence to avoid repeat copies.
-uint64_t tft_vm_frame(uint64_t sequence, uint8_t *pixels, size_t size, int *width, int *height);
+// Only this result permits retrying with TCI. No worker has started.
+#define TFT_JIT_UNAVAILABLE (-2)
+
+// Each framework exports one table. Keep all operations for a boot, including
+// pending frame reads and shutdown, on the same QEMU instance.
+typedef struct {
+    // Both images include their length header and are copied before returning.
+    int (*_Nonnull start)(const uint8_t *_Nullable xip, size_t xip_size,
+                          const uint8_t *_Nullable data, size_t data_size, bool play_intro);
+    void (*_Nonnull stop)(void);
+    int (*_Nonnull state)(void);
+    bool (*_Nonnull set)(uint32_t key, uint32_t value);
+    bool (*_Nonnull text)(uint32_t key, const char *_Nullable text);
+    // Queue a complete press/release pair. Cancellation also releases a held key.
+    bool (*_Nonnull press)(uint32_t key, uint32_t value);
+    void (*_Nonnull cancel_presses)(void);
+    // Pass the last delivered sequence to avoid repeat BGRA copies.
+    uint64_t (*_Nonnull frame)(uint64_t sequence, uint8_t *_Nullable pixels, size_t size,
+                               int *_Nullable width, int *_Nullable height);
+} TFTBackend;
+
+extern const TFTBackend tft_vm_tci;
+extern const TFTBackend tft_vm_jit;
 
 #endif

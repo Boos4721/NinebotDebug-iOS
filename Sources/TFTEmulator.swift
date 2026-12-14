@@ -2,6 +2,30 @@ import SwiftUI
 import UniformTypeIdentifiers
 import NinebotTFTQEMU
 
+enum TFTExecutionMode: String {
+    case jit = "JIT"
+    case tci = "TCI"
+
+    var api: TFTBackend {
+        switch self {
+        case .jit: tft_vm_jit
+        case .tci: tft_vm_tci
+        }
+    }
+
+    static func start(preferJIT: Bool, attempt: (Self) -> Int32) throws -> Self {
+        var mode: Self = preferJIT ? .jit : .tci
+        var result = attempt(mode)
+        // Only an unavailable JIT guarantees that no worker has started.
+        if mode == .jit && result == TFT_JIT_UNAVAILABLE {
+            mode = .tci
+            result = attempt(mode)
+        }
+        guard result == 0 else { throw NinebotError.firmware("无法启动 QEMU，请检查固件是否兼容。") }
+        return mode
+    }
+}
+
 @MainActor
 final class TFTDisplay: ObservableObject {
     @Published private(set) var image: CGImage?
@@ -54,6 +78,9 @@ final class TFTEmulator: ObservableObject {
     }
 
     @Published private(set) var phase: Phase = .idle
+    // Always assigned before publishing the corresponding phase. Keep the
+    // value available to deinit without touching @Published off the main actor.
+    private(set) var executionMode: TFTExecutionMode?
     let display = TFTDisplay()
     let controls: TFTControls
     var screen: CGImage? { display.image }
@@ -63,7 +90,8 @@ final class TFTEmulator: ObservableObject {
 
     init() {
         controls = TFTControls { [display] command in
-            guard command.send() else { return false }
+            guard let owner = TFTEmulator.owner, owner.display === display,
+                  let mode = owner.executionMode, command.send(using: mode.api) else { return false }
             if case .press = command { display.recordKey() }
             if case .cancelPresses = command { display.cancelKeys() }
             return true
@@ -73,13 +101,15 @@ final class TFTEmulator: ObservableObject {
     deinit {
         guard let task else { return }
         task.cancel()
-        Task { @MainActor [controls] in
+        Task { @MainActor [controls, executionMode] in
             controls.disconnect()
-            if TFTEmulator.owner == nil { tft_vm_stop() }
+            if let executionMode, TFTEmulator.owner?.executionMode != executionMode {
+                executionMode.api.stop()
+            }
         }
     }
 
-    func start(source: TFTBootSource, playIntro: Bool) {
+    func start(source: TFTBootSource, playIntro: Bool, preferJIT: Bool = true) {
         if let owner = Self.owner, owner !== self {
             phase = .failed("另一个窗口正在模拟仪表，请先停止那里的模拟。")
             return
@@ -94,15 +124,17 @@ final class TFTEmulator: ObservableObject {
                 let images = try await withTaskCancellationHandler(operation: { try await read.value }, onCancel: { read.cancel() })
                 try Task.checkCancellation()
                 guard self != nil else { return }
-                let result = images.xip.withUnsafeBytes { xip in
-                    images.ram.withUnsafeBytes { ram in
-                        tft_vm_start(xip.bindMemory(to: UInt8.self).baseAddress, xip.count,
-                                     ram.bindMemory(to: UInt8.self).baseAddress, ram.count, playIntro)
+                let mode = try TFTExecutionMode.start(preferJIT: preferJIT) { mode in
+                    images.xip.withUnsafeBytes { xip in
+                        images.ram.withUnsafeBytes { ram in
+                            mode.api.start(xip.bindMemory(to: UInt8.self).baseAddress, xip.count,
+                                           ram.bindMemory(to: UInt8.self).baseAddress, ram.count, playIntro)
+                        }
                     }
                 }
-                guard result == 0 else { throw NinebotError.firmware("无法启动 QEMU，请检查固件是否兼容。") }
+                self?.executionMode = mode
                 self?.phase = .starting
-                try await Self.displayFrames { [weak self] image in
+                try await Self.displayFrames(using: mode) { [weak self] image in
                     guard let self, !Task.isCancelled, Self.owner === self else { return }
                     self.display.publish(image)
                     if self.phase != .running {
@@ -123,16 +155,19 @@ final class TFTEmulator: ObservableObject {
         task = nil
         controls.disconnect()
         if Self.owner === self {
-            tft_vm_stop()
+            executionMode?.api.stop()
             Self.owner = nil
         }
+        executionMode = nil
         display.clear()
         phase = .idle
     }
 
     // Only the preview observes frame changes. Rotation, copying and image
     // construction run off the main actor, with just one frame in flight.
-    nonisolated private static func displayFrames(_ publish: @MainActor (CGImage) -> Void) async throws {
+    nonisolated private static func displayFrames(using mode: TFTExecutionMode,
+                                                  _ publish: @MainActor (CGImage) -> Void) async throws {
+        let backend = mode.api
         let size = Int(TFT_LCD_WIDTH * TFT_LCD_HEIGHT) * 4
         var pixels = Data(count: size)
         let space = CGColorSpaceCreateDeviceRGB()
@@ -143,7 +178,7 @@ final class TFTEmulator: ObservableObject {
         while !Task.isCancelled {
             try await Task.sleep(for: .milliseconds(idle < 12 ? 20 : 50))
             try Task.checkCancellation()
-            if tft_vm_state() == TFT_VM_FAILED {
+            if backend.state() == TFT_VM_FAILED {
                 throw NinebotError.firmware("模拟器意外停止，请重新启动。")
             }
             if last == 0 && ContinuousClock.now >= timeout {
@@ -151,7 +186,8 @@ final class TFTEmulator: ObservableObject {
             }
             var width: Int32 = 0, height: Int32 = 0
             let next = pixels.withUnsafeMutableBytes { bytes in
-                tft_vm_frame(last, bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count, &width, &height)
+                backend.frame(last, bytes.bindMemory(to: UInt8.self).baseAddress,
+                              bytes.count, &width, &height)
             }
             guard next != 0 else { idle += 1; continue }
             idle = 0
@@ -179,6 +215,7 @@ struct TFTEmulatorView: View {
     @State private var pickingFolder = false
     @State private var folderError: String?
     @State private var playIntro = false
+    @AppStorage("tftPreferJIT") private var preferJIT = true
     @State private var startedAt = Date()
     @State private var expanded = false
     @State private var screenshot: TFTSnapshot?
@@ -231,7 +268,13 @@ struct TFTEmulatorView: View {
         HStack(spacing: 8) {
             Circle().fill(emulator.phase == .running ? Color.green : Color.secondary).frame(width: 8, height: 8)
             VStack(alignment: .leading, spacing: 1) {
-                Text(emulator.phase.label).font(.subheadline.weight(.semibold))
+                HStack(spacing: 6) {
+                    Text(emulator.phase.label).font(.subheadline.weight(.semibold))
+                    if let mode = emulator.executionMode {
+                        Text(mode.rawValue).font(.caption.bold())
+                            .foregroundStyle(mode == .jit ? Color.green : Color.secondary)
+                    }
+                }
                 if emulator.phase == .running { TFTFrameStats(display: emulator.display) }
             }
             Spacer()
@@ -252,8 +295,16 @@ struct TFTEmulatorView: View {
     private var startup: some View {
         Panel {
             sourceControls
+            if emulator.executionMode == .tci && preferJIT {
+                Text("JIT 不可用，已改用 TCI。为当前 App 开启 JIT 后，点「重新启动」再试。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             if !emulator.active {
-                Text("BES2600 · 双核 Cortex-A7 · QEMU TCI").font(.caption).foregroundStyle(.secondary)
+                Text("BES2600 · 双核 Cortex-A7 · QEMU")
+                    .font(.caption).foregroundStyle(.secondary)
+                Toggle("优先使用 JIT", isOn: $preferJIT)
+                Text(preferJIT ? "启动时检测 JIT 权限，不可用时自动改用 TCI。" : "使用 TCI 解释执行，动态画面可能卡顿。")
+                    .font(.caption).foregroundStyle(.secondary)
                 Toggle("播放开机动画", isOn: $playIntro)
                 Text(playIntro ? "完整动画可能需要几分钟，请保持页面在前台。" : "跳过开机动画，启动通常需要几十秒。")
                     .font(.caption).foregroundStyle(.secondary)
@@ -262,7 +313,7 @@ struct TFTEmulatorView: View {
                 if let source {
                     Button {
                         startedAt = Date()
-                        emulator.start(source: source, playIntro: playIntro)
+                        emulator.start(source: source, playIntro: playIntro, preferJIT: preferJIT)
                     } label: {
                         Label(emulator.active ? "重新启动" : "启动模拟", systemImage: emulator.active ? "arrow.clockwise" : "play.fill")
                     }.buttonStyle(PrimaryButton()).disabled(emulator.phase == .preparing)
